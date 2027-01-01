@@ -66,18 +66,7 @@ const ALLOWED_OAUTH_PROXY_PATHS = new Set([
   '/api/v1/accounts/verify_credentials',
   '/api/v1/media',
   '/api/v1/statuses',
-  '/api/auth/login',
-  '/api/posts',
 ]);
-const WRITEFREELY_COLLECTION_POSTS_RE = /^\/api\/collections\/[a-zA-Z0-9._-]{1,128}\/posts$/;
-function isWriteFreelyPostPath(rawPath: string): boolean {
-  const cleaned = rawPath.trim();
-  return (
-    cleaned === '/api/auth/login' ||
-    cleaned === '/api/posts' ||
-    WRITEFREELY_COLLECTION_POSTS_RE.test(cleaned)
-  );
-}
 const STATUS_ACTION_PATH_RE =
   /^\/api\/v1\/statuses\/[a-zA-Z0-9_-]{1,128}\/(favourite|unfavourite|reblog|unreblog|bookmark|unbookmark)$/;
 function isAllowedStatusActionPath(rawPath: string): boolean {
@@ -152,14 +141,13 @@ app.post('/api/oauth-proxy', async (req, res) => {
       typeof req.body?.method === 'string' ? req.body.method.trim().toUpperCase() : '';
     const isReadPath = isSafeOAuthProxyReadPath(apiPath);
     const isStatusActionPath = isAllowedStatusActionPath(apiPath);
-    const isWfPostPath = isWriteFreelyPostPath(apiPath);
     const isGetRequest =
       requestedMethod === 'GET' ||
       (requestedMethod === '' &&
         (apiPath === '/api/v1/accounts/verify_credentials' ||
-          (!ALLOWED_OAUTH_PROXY_PATHS.has(apiPath) && !isStatusActionPath && !isWfPostPath && isReadPath)));
+          (!ALLOWED_OAUTH_PROXY_PATHS.has(apiPath) && !isStatusActionPath && isReadPath)));
 
-    if (!isGetRequest && !ALLOWED_OAUTH_PROXY_PATHS.has(apiPath) && !isStatusActionPath && !isWfPostPath) {
+    if (!isGetRequest && !ALLOWED_OAUTH_PROXY_PATHS.has(apiPath) && !isStatusActionPath) {
       res.status(400).json({ ok: false, status: 400, error: 'Endpoint OAuth não permitido.' });
       return;
     }
@@ -326,35 +314,6 @@ app.post('/api/oauth-proxy', async (req, res) => {
           'User-Agent': 'DoraSocial/1.0',
         },
         body: formParams.toString(),
-      });
-    } else if (isWfPostPath) {
-      const token =
-        typeof req.body?.accessToken === 'string' && req.body.accessToken.trim()
-          ? req.body.accessToken.trim()
-          : typeof req.body?.token === 'string'
-          ? req.body.token.trim()
-          : '';
-      const jsonPayload =
-        req.body?.body && typeof req.body.body === 'object'
-          ? req.body.body
-          : req.body?.payload && typeof req.body.payload === 'object'
-          ? req.body.payload
-          : {};
-      const reqHeaders: Record<string, string> = {
-        Accept: 'application/json',
-        'Content-Type': 'application/json',
-        'User-Agent': 'DoraSocial/1.0',
-      };
-      if (token) {
-        const authScheme = req.body?.authScheme === 'Bearer' ? 'Bearer' : 'Token';
-        reqHeaders['Authorization'] = `${authScheme} ${token}`;
-      }
-      upstreamResp = await fetch(targetUrl, {
-        method: 'POST',
-        redirect: 'manual',
-        signal: AbortSignal.timeout(15000),
-        headers: reqHeaders,
-        body: JSON.stringify(jsonPayload),
       });
     } else {
       const payloadObj =
@@ -895,97 +854,6 @@ app.post('/api/fediverse/peertube/oauth', async (req, res) => {
     });
   } catch (err) {
     const message = err instanceof Error ? err.message : 'Erro ao conectar à instância de vídeos.';
-    res.status(400).json({ error: message });
-  }
-});
-
-// 5. WriteFreely Login Flow (/api/auth/login -> /api/me/collections)
-app.post('/api/fediverse/writefreely/login', async (req, res) => {
-  try {
-    if (req.headers.origin && !isAllowedRequestOrigin(req.headers.origin, getRequestHostOrigin(req))) {
-      res.status(403).json({ error: 'Origem não autorizada.' });
-      return;
-    }
-
-    const instanceOrigin = await validateFediverseInstance(String(req.body?.instance || ''));
-    const alias = String(req.body?.username || '').trim();
-    const pass = String(req.body?.password || '');
-
-    if (!alias || !pass) {
-      res.status(400).json({ error: 'Informe seu usuário e senha da conta de blog.' });
-      return;
-    }
-
-    const loginResp = await fetch(`${instanceOrigin}/api/auth/login`, {
-      method: 'POST',
-      redirect: 'manual',
-      signal: AbortSignal.timeout(12000),
-      headers: {
-        Accept: 'application/json',
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({ alias, pass }),
-    });
-
-    const loginData = (await loginResp.json().catch(() => ({}))) as {
-      data?: {
-        access_token?: string;
-        user?: { username?: string; email?: string };
-      };
-      error_msg?: string;
-    };
-
-    if (!loginResp.ok || !loginData.data?.access_token) {
-      res.status(401).json({
-        error: loginData.error_msg || 'Usuário ou senha inválidos nesta instância WriteFreely.',
-      });
-      return;
-    }
-
-    const token = loginData.data.access_token;
-    const username = loginData.data.user?.username || alias;
-
-    let collections: Array<{ alias: string; title: string; url?: string }> = [];
-    try {
-      const colResp = await fetch(`${instanceOrigin}/api/me/collections`, {
-        method: 'GET',
-        redirect: 'manual',
-        signal: AbortSignal.timeout(10000),
-        headers: {
-          Accept: 'application/json',
-          Authorization: `Token ${token}`,
-        },
-      });
-      if (colResp.ok) {
-        const colJson = (await colResp.json()) as {
-          data?: Array<{ alias: string; title: string; url?: string }>;
-        };
-        if (Array.isArray(colJson.data)) {
-          collections = colJson.data.map((c) => ({
-            alias: c.alias,
-            title: c.title || c.alias,
-            url: c.url,
-          }));
-        }
-      }
-    } catch {
-      // Optional collections list
-    }
-
-    res.setHeader('Cache-Control', 'no-store');
-    res.json({
-      instanceOrigin,
-      accessToken: token,
-      account: {
-        username,
-        displayName: collections[0]?.title || username,
-        host: new URL(instanceOrigin).host,
-        url: collections[0]?.url || `${instanceOrigin}/${username}`,
-      },
-      collections,
-    });
-  } catch (err) {
-    const message = err instanceof Error ? err.message : 'Erro ao conectar à conta WriteFreely.';
     res.status(400).json({ error: message });
   }
 });

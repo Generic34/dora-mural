@@ -8,7 +8,6 @@ import {
   MastodonSession,
   MastodonStatus,
   ThemePreference,
-  WriteFreelySession,
 } from './types/fediverse';
 import {
   clearFediverseProviderSession,
@@ -27,6 +26,8 @@ import {
   completeDirectFediverseOAuthCallback,
   FediverseOAuthError,
   fetchMastodonNotifications,
+  resolveMastodonPostDeepLink,
+  resolveMastodonProfileDeepLink,
   verifyMastodonCompatibleToken,
 } from './services/fediverseApi';
 import { FediverseMuralScreen } from './components/FediverseMuralScreen';
@@ -57,7 +58,6 @@ import {
 import { subscribeNotificationNavigation } from './services/pushNotifications';
 
 type MuralOverlayRoute = Exclude<FediverseOverlayRoute, null>;
-type MuralProvider = Extract<FediverseProvider, 'mastodon' | 'writefreely'>;
 
 function isNotificationIdNewer(candidateId: string, baselineId: string): boolean {
   if (!baselineId) return true;
@@ -72,8 +72,27 @@ function isNotificationIdNewer(candidateId: string, baselineId: string): boolean
   return candidateId !== baselineId;
 }
 
-function toMuralProvider(provider: FediverseProvider): MuralProvider {
-  return provider === 'writefreely' ? 'writefreely' : 'mastodon';
+/**
+ * Removes specific one-shot query parameters (e.g. OAuth callback or deep-link params)
+ * while strictly preserving bridge parameters like ?modo=app and ?traducao=...
+ */
+function removeUrlParamsPreservingBridge(keysToRemove: string[]): void {
+  try {
+    const url = new URL(window.location.href);
+    let changed = false;
+    for (const key of keysToRemove) {
+      if (url.searchParams.has(key)) {
+        url.searchParams.delete(key);
+        changed = true;
+      }
+    }
+    if (!changed) return;
+    const searchStr = url.searchParams.toString();
+    const nextUrl = `${url.pathname}${searchStr ? `?${searchStr}` : ''}${url.hash}`;
+    window.history.replaceState({}, '', nextUrl);
+  } catch {
+    // Ignore history errors
+  }
 }
 
 export default function App() {
@@ -83,6 +102,7 @@ export default function App() {
   const [overlayStack, setOverlayStack] = useState<MuralOverlayRoute[]>([]);
   const [hasUnreadNotifications, setHasUnreadNotifications] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
+  const [deepLinkLoading, setDeepLinkLoading] = useState<string | null>(null);
 
   // OAuth callback processing (both standalone desktop redirect & modo=app popup)
   const [completingOAuth, setCompletingOAuth] = useState(false);
@@ -93,6 +113,8 @@ export default function App() {
 
   const overlayStackRef = useRef<MuralOverlayRoute[]>(overlayStack);
   overlayStackRef.current = overlayStack;
+  const deepLinkCancelRef = useRef<{ cancelled: boolean } | null>(null);
+  const deepLinkProcessedRef = useRef(false);
   const toastTimerRef = useRef<number | null>(null);
   const processedOAuthCodesRef = useRef<Set<string>>(new Set());
 
@@ -159,8 +181,13 @@ export default function App() {
     }
   }, []);
 
-  // Unified back handler: modals first -> internal sub-screens -> closeMiniApp() at Mural root
+  // Unified back handler: deep-link loader -> modals -> internal sub-screens -> closeMiniApp() at Mural root
   const handleBackNavigation = useCallback(() => {
+    if (deepLinkCancelRef.current && !deepLinkCancelRef.current.cancelled) {
+      deepLinkCancelRef.current.cancelled = true;
+      setDeepLinkLoading(null);
+      return;
+    }
     if (closeTopModalIfOpen()) {
       return;
     }
@@ -201,13 +228,86 @@ export default function App() {
     });
   }, [pushOverlay]);
 
-  // Background preload for Mural tabs (Mastodon + WriteFreely)
+  // Deep-linking via URL parameters (?perfil=, ?post=, ?tag=) while preserving ?modo=app & ?traducao=...
+  useEffect(() => {
+    if (deepLinkProcessedRef.current) return;
+    const params = new URLSearchParams(window.location.search);
+    // Skip when window is handling an OAuth redirect/popup callback
+    if (params.has('code') || params.has('error')) return;
+
+    const rawPerfil = params.get('perfil')?.trim() || '';
+    const rawPost = params.get('post')?.trim() || '';
+    const rawTag = params.get('tag')?.trim() || '';
+
+    if (!rawPerfil && !rawPost && !rawTag) return;
+    deepLinkProcessedRef.current = true;
+
+    // Clean only deep-link keys, preserving ?modo=app and ?traducao=...
+    removeUrlParamsPreservingBridge(['perfil', 'post', 'tag']);
+
+    if (rawTag && !rawPerfil && !rawPost) {
+      const cleanTag = rawTag.replace(/^#+/, '').trim();
+      if (cleanTag) {
+        pushOverlay({ type: 'search', initialQuery: `#${cleanTag}` });
+      }
+      return;
+    }
+
+    const token = { cancelled: false };
+    deepLinkCancelRef.current = token;
+    const currentMastodon = loadFediverseSessions().mastodon;
+
+    if (rawPerfil) {
+      setDeepLinkLoading('Abrindo perfil...');
+      void resolveMastodonProfileDeepLink(rawPerfil, currentMastodon)
+        .then((account) => {
+          if (token.cancelled) return;
+          pushOverlay({ type: 'account-profile', account });
+        })
+        .catch(() => {
+          if (token.cancelled) return;
+          showToast('Não foi possível abrir o perfil solicitado.');
+        })
+        .finally(() => {
+          if (deepLinkCancelRef.current === token) {
+            deepLinkCancelRef.current = null;
+          }
+          if (!token.cancelled) {
+            setDeepLinkLoading(null);
+          }
+        });
+      return;
+    }
+
+    if (rawPost) {
+      setDeepLinkLoading('Abrindo publicação...');
+      void resolveMastodonPostDeepLink(rawPost, currentMastodon)
+        .then(({ status, remoteOrigin }) => {
+          if (token.cancelled) return;
+          pushOverlay({ type: 'post-detail', status, remoteOrigin });
+        })
+        .catch(() => {
+          if (token.cancelled) return;
+          showToast('Não foi possível abrir a publicação solicitada.');
+        })
+        .finally(() => {
+          if (deepLinkCancelRef.current === token) {
+            deepLinkCancelRef.current = null;
+          }
+          if (!token.cancelled) {
+            setDeepLinkLoading(null);
+          }
+        });
+    }
+  }, [pushOverlay, showToast]);
+
+  // Background preload for Mural tabs (Mastodon)
   useEffect(() => {
     const timer = window.setTimeout(() => {
       void preloadMuralTabsSilently(sessions, loadMuralContentLang());
     }, 1800);
     return () => window.clearTimeout(timer);
-  }, [sessions.mastodon?.instanceOrigin, sessions.mastodon?.account?.id, sessions.writefreely?.instanceOrigin]);
+  }, [sessions.mastodon?.instanceOrigin, sessions.mastodon?.account?.id]);
 
   // Shared OAuth code exchange helper executed strictly in the window that owns
   // the pending OAuth state in localStorage (Desktop window OR the Mural iframe).
@@ -271,13 +371,8 @@ export default function App() {
 
     const isPopup = Boolean(window.opener && window.opener !== window);
 
-    // Immediately clean OAuth query parameters while preserving subpath (e.g. /dora-mural/)
-    try {
-      const cleanUrl = window.location.pathname + window.location.hash;
-      window.history.replaceState({}, '', cleanUrl);
-    } catch {
-      // Ignore history errors
-    }
+    // Immediately clean OAuth query parameters while preserving subpath & bridge params (?modo=app, ?traducao=...)
+    removeUrlParamsPreservingBridge(['code', 'state', 'error', 'error_description']);
 
     if (isPopup) {
       const friendlyError = error ? errorDesc || `Autorização cancelada (${error}).` : null;
@@ -448,27 +543,12 @@ export default function App() {
     [showToast]
   );
 
-  const handleWriteFreelyConnected = useCallback(
-    (session: WriteFreelySession) => {
-      const updated = saveFediverseSession('writefreely', session);
-      setSessions(updated);
-      setOverlayStack((prev) => prev.filter((r) => r.type !== 'connect-account'));
-      showToast(
-        `WriteFreely conectado (@${session.account.username}@${getHostFromOrigin(
-          session.instanceOrigin
-        )})`
-      );
-    },
-    [showToast]
-  );
-
   const handleDisconnectProvider = useCallback(
     (provider: FediverseProvider) => {
       const updated = clearFediverseProviderSession(provider);
       setSessions(updated);
-      const label = provider === 'writefreely' ? 'WriteFreely' : 'Mastodon';
-      showToast(`Conta ${label} desconectada.`);
-      if (!updated.mastodon && !updated.writefreely) {
+      showToast('Conta Mastodon desconectada.');
+      if (!updated.mastodon) {
         setOverlayStack((prev) => prev.filter((r) => r.type !== 'profile'));
       }
     },
@@ -649,10 +729,9 @@ export default function App() {
       case 'connect-account':
         return (
           <ConnectAccountModal
-            provider={toMuralProvider(route.provider)}
+            provider="mastodon"
             onBack={() => popOverlay()}
             onSuccessMastodon={handleMastodonConnected}
-            onSuccessWriteFreely={handleWriteFreelyConnected}
           />
         );
 
@@ -695,8 +774,8 @@ export default function App() {
             onOpenLogin={() =>
               pushOverlay({ type: 'connect-account', provider: 'mastodon' })
             }
-            onConnectProvider={(provider) =>
-              pushOverlay({ type: 'connect-account', provider: toMuralProvider(provider) })
+            onConnectProvider={() =>
+              pushOverlay({ type: 'connect-account', provider: 'mastodon' })
             }
             onOpenAccountProfile={(account) =>
               pushOverlay({ type: 'account-profile', account })
@@ -705,7 +784,6 @@ export default function App() {
               pushOverlay({ type: 'post-detail', status, remoteOrigin })
             }
             onInlineMastodonConnected={handleMastodonConnected}
-            onInlineWriteFreelyConnected={handleWriteFreelyConnected}
             onSearchTag={(tag) =>
               pushOverlay({
                 type: 'search',
@@ -720,6 +798,26 @@ export default function App() {
         {activeOverlay && (
           <div className="flex-1 flex flex-col min-h-0 overflow-hidden">
             {renderOverlay(activeOverlay)}
+          </div>
+        )}
+
+        {/* Deep-link resolution spinner (?perfil= / ?post=) */}
+        {deepLinkLoading && (
+          <div className="fixed inset-0 z-50 bg-slate-950/45 backdrop-blur-xs flex items-center justify-center p-4">
+            <div className="bg-white dark:bg-[#151E27] rounded-2xl border border-[#CBD5E1] dark:border-[#24303C] px-5 py-4 shadow-xl flex items-center gap-3">
+              <Loader2 className="w-5 h-5 animate-spin text-[#16794a] dark:text-[#34D399] shrink-0" />
+              <span className="text-[0.875rem] font-medium text-slate-800 dark:text-slate-100">
+                {deepLinkLoading}
+              </span>
+              <button
+                type="button"
+                onClick={handleBackNavigation}
+                aria-label="Cancelar"
+                className="ml-1 p-1 rounded-full text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
           </div>
         )}
 

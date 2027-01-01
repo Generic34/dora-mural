@@ -35,21 +35,18 @@ function sendJson(res: ServerResponse, status: number, payload: unknown): void {
 }
 
 /**
- * SSRF-hardened dev/preview middleware so WriteFreely & Fediverse CORS proxy routes
+ * SSRF-hardened dev/preview middleware so Fediverse CORS proxy routes
  * also work if Vite is started directly (`vite` / `vite preview`) without `server.ts`.
  * When `server.ts` runs, Express handles these routes first.
  */
-function writeFreelyDevProxyPlugin(): Plugin {
+function fediverseDevProxyPlugin(): Plugin {
   const handleMiddleware = async (
     req: IncomingMessage,
     res: ServerResponse,
     next: () => void
   ) => {
     const urlPath = (req.url || '').split('?')[0] || '';
-    if (
-      req.method !== 'POST' ||
-      (urlPath !== '/api/fediverse/writefreely/login' && urlPath !== '/api/fediverse/proxy')
-    ) {
+    if (req.method !== 'POST' || urlPath !== '/api/fediverse/proxy') {
       next();
       return;
     }
@@ -71,86 +68,6 @@ function writeFreelyDevProxyPlugin(): Plugin {
       }
 
       const body = await readJsonBody(req);
-
-      if (urlPath === '/api/fediverse/writefreely/login') {
-        const instanceOrigin = await validateFediverseInstance(String(body.instance || ''));
-        const alias = String(body.username || '').trim();
-        const pass = String(body.password || '');
-        if (!alias || !pass) {
-          sendJson(res, 400, { error: 'Informe seu usuário e senha da conta de blog.' });
-          return;
-        }
-
-        const loginResp = await fetch(`${instanceOrigin}/api/auth/login`, {
-          method: 'POST',
-          redirect: 'manual',
-          signal: AbortSignal.timeout(12000),
-          headers: {
-            Accept: 'application/json',
-            'Content-Type': 'application/json',
-            'User-Agent': 'DoraSocial/1.0',
-          },
-          body: JSON.stringify({ alias, pass }),
-        });
-
-        const loginData = (await loginResp.json().catch(() => ({}))) as {
-          data?: { access_token?: string; user?: { username?: string } };
-          error_msg?: string;
-        };
-
-        if (!loginResp.ok || !loginData.data?.access_token) {
-          sendJson(res, 401, {
-            error: loginData.error_msg || 'Usuário ou senha inválidos nesta instância WriteFreely.',
-          });
-          return;
-        }
-
-        const token = loginData.data.access_token;
-        const username = loginData.data.user?.username || alias;
-        let collections: Array<{ alias: string; title: string; url?: string }> = [];
-
-        try {
-          const colResp = await fetch(`${instanceOrigin}/api/me/collections`, {
-            method: 'GET',
-            redirect: 'manual',
-            signal: AbortSignal.timeout(10000),
-            headers: {
-              Accept: 'application/json',
-              Authorization: `Token ${token}`,
-              'User-Agent': 'DoraSocial/1.0',
-            },
-          });
-          if (colResp.ok) {
-            const colJson = (await colResp.json()) as {
-              data?: Array<{ alias: string; title?: string; url?: string }>;
-            };
-            if (Array.isArray(colJson.data)) {
-              collections = colJson.data.map((c) => ({
-                alias: c.alias,
-                title: c.title || c.alias,
-                url: c.url,
-              }));
-            }
-          }
-        } catch {
-          // Optional collections list
-        }
-
-        sendJson(res, 200, {
-          instanceOrigin,
-          accessToken: token,
-          account: {
-            username,
-            displayName: collections[0]?.title || username,
-            host: new URL(instanceOrigin).host,
-            url: collections[0]?.url || `${instanceOrigin}/${username}`,
-          },
-          collections,
-        });
-        return;
-      }
-
-      // /api/fediverse/proxy
       const instanceOrigin = await validateFediverseInstance(String(body.instance || ''));
       const apiPath = validateFediverseApiPath(String(body.path || ''));
       const methodRaw = String(body.method || 'GET').toUpperCase();
@@ -214,7 +131,7 @@ function writeFreelyDevProxyPlugin(): Plugin {
   };
 
   return {
-    name: 'dora-writefreely-cors-proxy',
+    name: 'dora-fediverse-cors-proxy',
     configureServer(server) {
       server.middlewares.use((req, res, next) => {
         void handleMiddleware(req, res, next);
@@ -234,7 +151,7 @@ export default defineConfig(() => {
     plugins: [
       react(),
       tailwindcss(),
-      writeFreelyDevProxyPlugin(),
+      fediverseDevProxyPlugin(),
       // Copies src/assets into dist/ so asset paths resolve in production builds.
       {
         name: 'copy-unbundled-src-assets',

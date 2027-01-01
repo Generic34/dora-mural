@@ -19,8 +19,7 @@ export interface NativeCorsHttpResult {
 
 /**
  * Optional external proxy origin (e.g. Cloudflare Worker) when hosted on a pure static site.
- * Defaults to same-origin (''), calling `/api/fediverse/proxy`, `/api/fediverse/writefreely/login`,
- * and `/api/oauth-proxy`.
+ * Defaults to same-origin (''), calling `/api/fediverse/proxy` and `/api/oauth-proxy`.
  */
 export function getCorsProxyBaseUrl(): string {
   try {
@@ -203,11 +202,10 @@ async function tryServerCorsProxy(params: {
 }
 
 /**
- * Web-safe HTTP request helper for Fediverse/WriteFreely API calls.
+ * Web-safe HTTP request helper for Mastodon/Fediverse API calls.
  * Uses standard browser `fetch(...)` without unnecessary headers on public GET
- * (preventing CORS preflight OPTIONS errors), with SSRF-hardened proxy routing
- * via `/api/fediverse/proxy` and `/api/oauth-proxy` whenever CORS blocks direct
- * browser requests (or immediately when `preferProxy: true`, such as WriteFreely).
+ * (preventing CORS preflight OPTIONS errors), with SSRF-hardened proxy fallback
+ * via `/api/fediverse/proxy` and `/api/oauth-proxy` whenever CORS blocks direct requests.
  */
 export async function nativeCorsHttpRequest(
   options: NativeCorsHttpOptions

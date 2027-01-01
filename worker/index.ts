@@ -24,19 +24,7 @@ const ALLOWED_OAUTH_POST_PATHS = new Set([
   '/oauth/token',
   '/api/v1/media',
   '/api/v1/statuses',
-  '/api/auth/login',
-  '/api/posts',
 ]);
-
-const WRITEFREELY_COLLECTION_POSTS_RE = /^\/api\/collections\/[a-zA-Z0-9._-]{1,128}\/posts$/;
-function isWriteFreelyPostPath(rawPath: string): boolean {
-  const cleaned = rawPath.trim();
-  return (
-    cleaned === '/api/auth/login' ||
-    cleaned === '/api/posts' ||
-    WRITEFREELY_COLLECTION_POSTS_RE.test(cleaned)
-  );
-}
 
 const STATUS_ACTION_PATH_RE =
   /^\/api\/v1\/statuses\/[a-zA-Z0-9_-]{1,128}\/(favourite|unfavourite|reblog|unreblog|bookmark|unbookmark)$/;
@@ -502,14 +490,13 @@ async function handleOAuthProxy(request: Request): Promise<Response> {
     typeof body?.method === 'string' ? body.method.trim().toUpperCase() : '';
   const isReadPath = isSafeFediverseApiPath(apiPath);
   const isStatusActionPath = isAllowedStatusActionPath(apiPath);
-  const isWfPostPath = isWriteFreelyPostPath(apiPath);
   const isGetRequest =
     requestedMethod === 'GET' ||
     (requestedMethod === '' &&
       (apiPath === '/api/v1/accounts/verify_credentials' ||
-        (!ALLOWED_OAUTH_POST_PATHS.has(apiPath) && !isStatusActionPath && !isWfPostPath && isReadPath)));
+        (!ALLOWED_OAUTH_POST_PATHS.has(apiPath) && !isStatusActionPath && isReadPath)));
 
-  if (!isGetRequest && !ALLOWED_OAUTH_POST_PATHS.has(apiPath) && !isStatusActionPath && !isWfPostPath) {
+  if (!isGetRequest && !ALLOWED_OAUTH_POST_PATHS.has(apiPath) && !isStatusActionPath) {
     return jsonResponse(
       { ok: false, status: 400, error: 'Endpoint OAuth não permitido.' },
       400
@@ -687,35 +674,6 @@ async function handleOAuthProxy(request: Request): Promise<Response> {
         },
         body: formParams.toString(),
       });
-    } else if (isWfPostPath) {
-      const token =
-        typeof body?.accessToken === 'string' && body.accessToken.trim()
-          ? body.accessToken.trim()
-          : typeof body?.token === 'string'
-          ? body.token.trim()
-          : '';
-      const jsonPayload =
-        body?.body && typeof body.body === 'object'
-          ? body.body
-          : body?.payload && typeof body.payload === 'object'
-          ? body.payload
-          : {};
-      const reqHeaders: Record<string, string> = {
-        Accept: 'application/json',
-        'Content-Type': 'application/json',
-        'User-Agent': 'DoraSocial/1.0',
-      };
-      if (token) {
-        const authScheme = body?.authScheme === 'Bearer' ? 'Bearer' : 'Token';
-        reqHeaders['Authorization'] = `${authScheme} ${token}`;
-      }
-      upstreamResp = await fetch(targetUrl, {
-        method: 'POST',
-        redirect: 'manual',
-        signal: AbortSignal.timeout(15000),
-        headers: reqHeaders,
-        body: JSON.stringify(jsonPayload),
-      });
     } else {
       const payloadObj =
         body?.payload && typeof body.payload === 'object'
@@ -860,108 +818,6 @@ async function handleLemmyProxy(request: Request): Promise<Response> {
   }
 }
 
-async function handleWriteFreelyLogin(request: Request): Promise<Response> {
-  if (request.method === 'OPTIONS') {
-    return new Response(null, { status: 204, headers: { 'Cache-Control': 'no-store' } });
-  }
-  if (request.method !== 'POST') {
-    return jsonResponse({ error: 'Método não permitido.' }, 405);
-  }
-  try {
-    const originHeader = request.headers.get('origin');
-    const requestOrigin = new URL(request.url).origin;
-    if (originHeader && originHeader !== requestOrigin) {
-      return jsonResponse({ error: 'Origem não autorizada.' }, 403);
-    }
-
-    const body = (await request.json()) as {
-      instance?: string;
-      username?: string;
-      password?: string;
-    };
-    const instanceOrigin = validatePublicInstanceOrigin(String(body?.instance || ''));
-    const alias = String(body?.username || '').trim();
-    const pass = String(body?.password || '');
-
-    if (!alias || !pass) {
-      return jsonResponse({ error: 'Informe seu usuário e senha da conta de blog.' }, 400);
-    }
-
-    const loginResp = await fetch(`${instanceOrigin}/api/auth/login`, {
-      method: 'POST',
-      redirect: 'manual',
-      signal: AbortSignal.timeout(12000),
-      headers: {
-        Accept: 'application/json',
-        'Content-Type': 'application/json',
-        'User-Agent': 'DoraSocial/1.0',
-      },
-      body: JSON.stringify({ alias, pass }),
-    });
-
-    const loginData = (await loginResp.json().catch(() => ({}))) as {
-      data?: {
-        access_token?: string;
-        user?: { username?: string };
-      };
-      error_msg?: string;
-    };
-
-    if (!loginResp.ok || !loginData.data?.access_token) {
-      return jsonResponse(
-        { error: loginData.error_msg || 'Usuário ou senha inválidos nesta instância WriteFreely.' },
-        401
-      );
-    }
-
-    const token = loginData.data.access_token;
-    const username = loginData.data.user?.username || alias;
-    let collections: Array<{ alias: string; title: string; url?: string }> = [];
-
-    try {
-      const colResp = await fetch(`${instanceOrigin}/api/me/collections`, {
-        method: 'GET',
-        redirect: 'manual',
-        signal: AbortSignal.timeout(10000),
-        headers: {
-          Accept: 'application/json',
-          Authorization: `Token ${token}`,
-          'User-Agent': 'DoraSocial/1.0',
-        },
-      });
-      if (colResp.ok) {
-        const colJson = (await colResp.json()) as {
-          data?: Array<{ alias: string; title?: string; url?: string }>;
-        };
-        if (Array.isArray(colJson.data)) {
-          collections = colJson.data.map((c) => ({
-            alias: c.alias,
-            title: c.title || c.alias,
-            url: c.url,
-          }));
-        }
-      }
-    } catch {
-      // Optional collections list
-    }
-
-    return jsonResponse({
-      instanceOrigin,
-      accessToken: token,
-      account: {
-        username,
-        displayName: collections[0]?.title || username,
-        host: new URL(instanceOrigin).host,
-        url: collections[0]?.url || `${instanceOrigin}/${username}`,
-      },
-      collections,
-    });
-  } catch (err) {
-    const message = err instanceof Error ? err.message : 'Erro ao conectar à conta WriteFreely.';
-    return jsonResponse({ error: message }, 400);
-  }
-}
-
 export default {
   async fetch(request: Request, env: WorkerEnv): Promise<Response> {
     const url = new URL(request.url);
@@ -991,10 +847,6 @@ export default {
 
     if (url.pathname === '/api/lemmy-proxy') {
       return handleLemmyProxy(request);
-    }
-
-    if (url.pathname === '/api/fediverse/writefreely/login') {
-      return handleWriteFreelyLogin(request);
     }
 
     if (url.pathname === '/api/oauth-proxy' || url.pathname === '/api/fediverse/proxy') {

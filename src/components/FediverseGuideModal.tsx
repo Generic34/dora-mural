@@ -3,19 +3,17 @@ import {
   X,
   Globe,
   Key,
-  FileText,
   ExternalLink,
   Sparkles,
   CheckCircle2,
   ArrowRight,
   MessageSquare,
 } from 'lucide-react';
-import { FediverseProvider } from '../types/fediverse';
 import { useI18n } from '../i18n/I18nContext';
 import { openExternalUrl } from '../utils/doraBridge';
 
 interface FediverseGuideModalProps {
-  initialProvider?: FediverseProvider;
+  initialProvider?: 'mastodon';
   onlySignupPicker?: boolean;
   onClose: () => void;
 }
@@ -26,72 +24,35 @@ interface OpenInstanceOption {
   desc: string;
 }
 
-const OPEN_INSTANCES: Record<
-  'mastodon' | 'writefreely',
+const MASTODON_OPEN_INSTANCES: OpenInstanceOption[] = [
   {
-    label: string;
-    instances: OpenInstanceOption[];
-  }
-> = {
-  mastodon: {
-    label: 'Mastodon',
-    instances: [
-      {
-        host: 'mastodon.social',
-        signupUrl: 'https://mastodon.social/auth/sign_up',
-        desc: 'Comunidade global · rápido e confiável',
-      },
-      {
-        host: 'bolha.us',
-        signupUrl: 'https://bolha.us/auth/sign_up',
-        desc: 'Comunidade ativa em português / Brasil',
-      },
-      {
-        host: 'ursal.zone',
-        signupUrl: 'https://ursal.zone/auth/sign_up',
-        desc: 'Servidor brasileiro de cultura e comunidade',
-      },
-      {
-        host: 'mstdn.social',
-        signupUrl: 'https://mstdn.social/auth/sign_up',
-        desc: 'Servidor aberto geral com boa moderação',
-      },
-    ],
+    host: 'mastodon.social',
+    signupUrl: 'https://mastodon.social/auth/sign_up',
+    desc: 'Comunidade global · rápido e confiável',
   },
-  writefreely: {
-    label: 'WriteFreely',
-    instances: [
-      {
-        host: 'write.as',
-        signupUrl: 'https://write.as/signup',
-        desc: 'Plataforma minimalista para artigos longos',
-      },
-      {
-        host: 'paper.wf',
-        signupUrl: 'https://paper.wf/',
-        desc: 'Comunidade aberta de escrita no Fediverso',
-      },
-      {
-        host: 'writefreely.org',
-        signupUrl: 'https://writefreely.org/instances',
-        desc: 'Diretório oficial de servidores abertos de blog',
-      },
-    ],
+  {
+    host: 'bolha.us',
+    signupUrl: 'https://bolha.us/auth/sign_up',
+    desc: 'Comunidade ativa em português / Brasil',
   },
-};
+  {
+    host: 'ursal.zone',
+    signupUrl: 'https://ursal.zone/auth/sign_up',
+    desc: 'Servidor brasileiro de cultura e comunidade',
+  },
+  {
+    host: 'mstdn.social',
+    signupUrl: 'https://mstdn.social/auth/sign_up',
+    desc: 'Servidor aberto geral com boa moderação',
+  },
+];
 
 export function FediverseGuideModal({
-  initialProvider = 'mastodon',
   onlySignupPicker = false,
   onClose,
 }: FediverseGuideModalProps) {
   const { t } = useI18n();
   const [showSignupPicker, setShowSignupPicker] = useState(onlySignupPicker);
-  const [selectedProvider, setSelectedProvider] = useState<'mastodon' | 'writefreely'>(
-    initialProvider === 'writefreely' ? 'writefreely' : 'mastodon'
-  );
-
-  const currentProviderData = OPEN_INSTANCES[selectedProvider];
 
   return (
     <div
@@ -109,7 +70,7 @@ export function FediverseGuideModal({
           <div className="min-w-0">
             <h2 className="font-display font-extrabold text-[1.125rem] text-slate-900 dark:text-white leading-tight">
               {showSignupPicker
-                ? `${t.guideSignupTitle} (${currentProviderData.label})`
+                ? `${t.guideSignupTitle} (Mastodon)`
                 : t.guideTitle}
             </h2>
             <p className="text-[0.8125rem] text-slate-600 dark:text-slate-400 mt-0.5">
@@ -159,12 +120,6 @@ export function FediverseGuideModal({
                       <strong>Mastodon</strong> — notas, conversas, mídia e notificações do Mural
                     </span>
                   </div>
-                  <div className="flex items-center gap-2.5 bg-white dark:bg-[#10171E] rounded-xl p-2.5 border border-slate-200 dark:border-slate-800">
-                    <FileText className="w-4 h-4 text-[#1351B4] dark:text-sky-400 shrink-0" />
-                    <span className="text-[0.8125rem] text-slate-800 dark:text-slate-200">
-                      <strong>WriteFreely</strong> — {t.loginArticlesRole}
-                    </span>
-                  </div>
                 </div>
               </section>
 
@@ -193,25 +148,6 @@ export function FediverseGuideModal({
             </>
           ) : (
             <>
-              {!onlySignupPicker && (
-                <div className="flex gap-1.5 overflow-x-auto pb-1 scrollbar-none">
-                  {(['mastodon', 'writefreely'] as const).map((prov) => (
-                    <button
-                      key={prov}
-                      type="button"
-                      onClick={() => setSelectedProvider(prov)}
-                      className={`px-3 py-1.5 rounded-full text-[0.8125rem] font-semibold shrink-0 border transition-colors ${
-                        selectedProvider === prov
-                          ? 'bg-[#16794a] text-white border-[#16794a]'
-                          : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700'
-                      }`}
-                    >
-                      {OPEN_INSTANCES[prov].label}
-                    </button>
-                  ))}
-                </div>
-              )}
-
               <div className="rounded-2xl bg-[#EBF7F1] dark:bg-[#16794a]/15 border border-[#B7DFC9] dark:border-[#16794a]/40 p-3.5">
                 <p className="text-[0.8125rem] text-[#115E39] dark:text-emerald-100 leading-relaxed">
                   {t.guideSignupDisclaimer}
@@ -223,7 +159,7 @@ export function FediverseGuideModal({
               </p>
 
               <div className="space-y-2.5">
-                {currentProviderData.instances.map((inst) => (
+                {MASTODON_OPEN_INSTANCES.map((inst) => (
                   <a
                     key={inst.host}
                     href={inst.signupUrl}

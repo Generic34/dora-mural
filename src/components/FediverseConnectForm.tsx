@@ -2,23 +2,16 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   LogIn,
   AtSign,
-  Eye,
-  EyeOff,
   Loader2,
   AlertCircle,
   Globe,
   ExternalLink,
   KeyRound,
 } from 'lucide-react';
-import {
-  FediverseProvider,
-  MastodonSession,
-  WriteFreelySession,
-} from '../types/fediverse';
+import { MastodonSession } from '../types/fediverse';
 import {
   completeDirectFediverseOAuthCallback,
   FediverseOAuthError,
-  loginWriteFreely,
   startDirectFediverseOAuth,
 } from '../services/fediverseApi';
 import {
@@ -35,48 +28,29 @@ export const OAUTH_POPUP_ERROR_TYPE = 'DORA_MURAL_OAUTH_ERROR';
 const OOB_REDIRECT_URI = 'urn:ietf:wg:oauth:2.0:oob';
 
 interface FediverseConnectFormProps {
-  provider: Extract<FediverseProvider, 'mastodon' | 'writefreely'>;
+  provider?: 'mastodon';
   initialInstance?: string;
   /** True on dedicated login screen -> button says "Entrar"; otherwise "Conectar Conta" */
   minimalLoginMode?: boolean;
   externalError?: { message: string; detail?: string } | null;
   onSuccessMastodon?: (session: MastodonSession) => void;
-  onSuccessWriteFreely?: (session: WriteFreelySession) => void;
 }
 
-const PROVIDER_CONFIG: Record<
-  Extract<FediverseProvider, 'mastodon' | 'writefreely'>,
-  {
-    name: string;
-    exampleHost: string;
-    defaultIdentifier: string;
-    accentBg: string;
-  }
-> = {
-  mastodon: {
-    name: 'Mastodon',
-    exampleHost: 'mastodon.social',
-    defaultIdentifier: '',
-    accentBg: 'bg-[#16794a] hover:bg-[#115E39]',
-  },
-  writefreely: {
-    name: 'WriteFreely',
-    exampleHost: 'write.as',
-    defaultIdentifier: '',
-    accentBg: 'bg-[#1351B4] hover:bg-[#0F3F8F]',
-  },
+const MASTODON_CONFIG = {
+  name: 'Mastodon',
+  exampleHost: 'mastodon.social',
+  defaultIdentifier: '',
+  accentBg: 'bg-[#16794a] hover:bg-[#115E39]',
 };
 
 export function FediverseConnectForm({
-  provider,
   initialInstance,
   minimalLoginMode = false,
   externalError = null,
   onSuccessMastodon,
-  onSuccessWriteFreely,
 }: FediverseConnectFormProps) {
   const { t, lang } = useI18n();
-  const cfg = PROVIDER_CONFIG[provider];
+  const cfg = MASTODON_CONFIG;
 
   const examplePlaceholder =
     lang === 'en'
@@ -90,9 +64,6 @@ export function FediverseConnectForm({
   const [identifier, setIdentifier] = useState(
     initialInstance !== undefined ? initialInstance : cfg.defaultIdentifier
   );
-  const [usernameOverride, setUsernameOverride] = useState('');
-  const [password, setPassword] = useState('');
-  const [showPassword, setShowPassword] = useState(false);
 
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(externalError?.message ?? null);
@@ -127,9 +98,6 @@ export function FediverseConnectForm({
       return null;
     }
   }, [identifier]);
-
-  const needsPassword = provider === 'writefreely';
-  const effectiveUsername = (usernameOverride.trim() || parsedPreview?.username || '').trim();
 
   const stopPolling = () => {
     if (pollTimerRef.current !== null) {
@@ -207,7 +175,6 @@ export function FediverseConnectForm({
     };
 
     const handleStorage = (event: StorageEvent) => {
-      if (provider !== 'mastodon') return;
       if (event.key && event.key !== 'dora_fediverse_sessions_v1') return;
       const fresh = loadFediverseSessions().mastodon;
       if (fresh && fresh.connectedAt > sessionBeforePopupRef.current) {
@@ -226,7 +193,7 @@ export function FediverseConnectForm({
       window.removeEventListener('storage', handleStorage);
       stopPolling();
     };
-  }, [provider, onSuccessMastodon]);
+  }, [onSuccessMastodon]);
 
   const startManualCodeFallback = async (instanceOrigin: string) => {
     const oob = await startDirectFediverseOAuth('mastodon', instanceOrigin, {
@@ -290,18 +257,6 @@ export function FediverseConnectForm({
 
     try {
       const parsed = parseFediverseIdentifier(identifier);
-
-      if (provider === 'writefreely') {
-        const finalUser = (usernameOverride.trim() || parsed.username || '').trim();
-        if (!finalUser) {
-          throw new Error('Informe seu usuário (ex.: nome@write.as) ou preencha o campo usuário.');
-        }
-        const session = await loginWriteFreely(parsed.instanceOrigin, finalUser, password);
-        setPassword('');
-        setLoading(false);
-        onSuccessWriteFreely?.(session);
-        return;
-      }
 
       // Mastodon OAuth2 (dynamic redirect_uri = window.location.origin + window.location.pathname)
       const appMode = isAppMode();
@@ -426,59 +381,6 @@ export function FediverseConnectForm({
           )}
         </div>
 
-        {/* Username + Password for WriteFreely */}
-        {needsPassword && (
-          <div className="space-y-3">
-            {!parsedPreview?.username && (
-              <div>
-                <label className="block text-[0.875rem] font-semibold text-gray-900 dark:text-slate-200 mb-1.5">
-                  {t.connectUsernameLabel}
-                </label>
-                <input
-                  type="text"
-                  value={usernameOverride}
-                  onChange={(e) => setUsernameOverride(e.target.value)}
-                  placeholder="usuario"
-                  autoCapitalize="none"
-                  autoCorrect="off"
-                  spellCheck={false}
-                  required={!parsedPreview?.username}
-                  className="w-full h-11 px-3.5 rounded-xl bg-slate-50 dark:bg-[#1E252B] border border-[#CBD5E1] dark:border-[#2D3B49] text-[0.9375rem] text-gray-900 dark:text-white placeholder:text-gray-500 focus:outline-none focus:ring-2 focus:ring-[#16794a]/35 focus:border-[#16794a]"
-                />
-              </div>
-            )}
-
-            <div>
-              <label className="block text-[0.875rem] font-semibold text-gray-900 dark:text-slate-200 mb-1.5">
-                {t.connectPasswordLabel}
-                {parsedPreview?.username && (
-                  <span className="ml-1.5 font-normal text-gray-600 dark:text-slate-400">
-                    (@{parsedPreview.username})
-                  </span>
-                )}
-              </label>
-              <div className="relative">
-                <input
-                  type={showPassword ? 'text' : 'password'}
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  placeholder="••••••••"
-                  required
-                  className="w-full h-11 pl-3.5 pr-10 rounded-xl bg-slate-50 dark:bg-[#1E252B] border border-[#CBD5E1] dark:border-[#2D3B49] text-[0.9375rem] text-gray-900 dark:text-white placeholder:text-gray-500 focus:outline-none focus:ring-2 focus:ring-[#16794a]/35 focus:border-[#16794a]"
-                />
-                <button
-                  type="button"
-                  onClick={() => setShowPassword((prev) => !prev)}
-                  aria-label="Alternar visibilidade da senha"
-                  className="w-9 h-9 rounded-full flex items-center justify-center text-gray-700 dark:text-slate-300 absolute right-1 top-1/2 -translate-y-1/2"
-                >
-                  {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                </button>
-              </div>
-            </div>
-          </div>
-        )}
-
         {error && (
           <div
             role="alert"
@@ -498,7 +400,7 @@ export function FediverseConnectForm({
 
         <button
           type="submit"
-          disabled={loading || (needsPassword && !effectiveUsername)}
+          disabled={loading}
           className={`w-full h-12 rounded-xl text-white font-display font-bold text-[0.9375rem] flex items-center justify-center gap-2 shadow-xs active:scale-[0.99] transition-all disabled:opacity-60 ${cfg.accentBg}`}
         >
           {loading ? (
@@ -514,7 +416,7 @@ export function FediverseConnectForm({
           )}
         </button>
 
-        {provider === 'mastodon' && isAppMode() && !manualAuthPending && parsedPreview && (
+        {isAppMode() && !manualAuthPending && parsedPreview && (
           <button
             type="button"
             disabled={loading}
@@ -537,7 +439,7 @@ export function FediverseConnectForm({
         )}
 
         <p className="text-[0.75rem] text-gray-700 dark:text-slate-400 leading-relaxed">
-          {needsPassword ? t.connectTwoStepPasswordHint : t.connectTwoStepOAuthHint}
+          {t.connectTwoStepOAuthHint}
         </p>
       </form>
 

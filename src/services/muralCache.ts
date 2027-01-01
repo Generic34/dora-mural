@@ -2,8 +2,6 @@ import { FediverseSessions, UnifiedMuralPost } from '../types/fediverse';
 import {
   fetchHomeTimeline,
   fetchPublicTimeline,
-  fetchPublicWriteFreelyArticlesPage,
-  fetchWriteFreelyPosts,
   mergeAndDeduplicateTimelines,
 } from './fediverseApi';
 import {
@@ -29,14 +27,9 @@ const SILENT_PRELOAD_FRESH_MS = 2 * 60 * 1000;
 let silentPreloadInFlight = false;
 
 export function buildMuralAccountSignature(sessions: FediverseSessions): string {
-  return [
-    sessions.mastodon
-      ? `m:${sessions.mastodon.instanceOrigin}:${sessions.mastodon.account.id}`
-      : 'm:none',
-    sessions.writefreely
-      ? `wf:${sessions.writefreely.instanceOrigin}:${sessions.writefreely.account.username}`
-      : 'wf:none',
-  ].join('|');
+  return sessions.mastodon
+    ? `m:${sessions.mastodon.instanceOrigin}:${sessions.mastodon.account.id}`
+    : 'm:none';
 }
 
 function getStorageKey(tab: MuralCacheTab, signature: string): string {
@@ -182,7 +175,7 @@ export async function preloadMuralTabsSilently(
 
   try {
     const now = Date.now();
-    const hasAnyAccount = Boolean(sessions.mastodon || sessions.writefreely);
+    const hasAnyAccount = Boolean(sessions.mastodon);
 
     const existingGeneral = loadCachedMuralTab('general', sessions, lang);
     const shouldPreloadGeneral =
@@ -196,8 +189,6 @@ export async function preloadMuralTabsSilently(
       (!existingFollowing || now - existingFollowing.savedAt > SILENT_PRELOAD_FRESH_MS);
 
     if (!shouldPreloadGeneral && !shouldPreloadFollowing) return;
-
-    const mastoOrigin = sessions.mastodon?.instanceOrigin || 'https://mastodon.social';
 
     const filterWithFallback = (
       posts: UnifiedMuralPost[],
@@ -256,28 +247,6 @@ export async function preloadMuralTabsSilently(
                 cleanup();
               }
             })(),
-            (async () => {
-              const { signal, cleanup } = createScopedTimeoutSignal(undefined, 5000);
-              try {
-                const { articles } = await fetchPublicWriteFreelyArticlesPage(
-                  sessions.writefreely,
-                  1,
-                  5000,
-                  signal
-                );
-                const unified = mergeAndDeduplicateTimelines(
-                  [],
-                  [],
-                  mastoOrigin,
-                  undefined,
-                  articles,
-                  []
-                );
-                buckets.writefreely = filterWithFallback(unified, 2).slice(0, 4);
-              } finally {
-                cleanup();
-              }
-            })(),
           ];
 
           await Promise.allSettled(subTasks);
@@ -318,28 +287,6 @@ export async function preloadMuralTabsSilently(
                   buckets.mastodon = filterWithFallback(unified, 10).slice(0, 18);
                 } finally {
                   cleanup();
-                }
-              })()
-            );
-          }
-
-          if (sessions.writefreely) {
-            const wfs = sessions.writefreely;
-            subTasks.push(
-              (async () => {
-                try {
-                  const articles = await fetchWriteFreelyPosts(wfs, 4500);
-                  const unified = mergeAndDeduplicateTimelines(
-                    [],
-                    [],
-                    mastoOrigin,
-                    undefined,
-                    articles,
-                    []
-                  );
-                  buckets.writefreely = filterWithFallback(unified, 2).slice(0, 4);
-                } catch {
-                  // Ignore
                 }
               })()
             );

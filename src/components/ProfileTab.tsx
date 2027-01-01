@@ -3,7 +3,6 @@ import {
   ArrowLeft,
   RefreshCw,
   Globe,
-  FileText,
   Plus,
   LogOut,
   Repeat2,
@@ -34,14 +33,12 @@ import {
   MastodonMediaAttachment,
   MastodonSession,
   MastodonStatus,
-  WriteFreelyArticle,
 } from '../types/fediverse';
 import {
   fetchAccountStatuses,
   fetchMastodonBookmarks,
   fetchMastodonFavourites,
   fetchMastodonNotifications,
-  fetchWriteFreelyPosts,
   toggleStatusBookmark,
   toggleStatusFavourite,
   toggleStatusReblog,
@@ -88,20 +85,13 @@ import { openInAppLink } from '../utils/inAppBrowser';
 import { getShareCopiedToast, shareExternally } from '../utils/shareUtils';
 import { OrganizingLoader } from './OrganizingLoader';
 
-type ProfileUnifiedItem =
-  | {
-      kind: 'status';
-      dedupeKey: string;
-      createdAtMs: number;
-      source: 'mastodon';
-      status: MastodonStatus;
-    }
-  | {
-      kind: 'article';
-      dedupeKey: string;
-      createdAtMs: number;
-      article: WriteFreelyArticle;
-    };
+type ProfileUnifiedItem = {
+  kind: 'status';
+  dedupeKey: string;
+  createdAtMs: number;
+  source: 'mastodon';
+  status: MastodonStatus;
+};
 
 function normalizeDedupeUrl(raw?: string | null): string {
   if (!raw) return '';
@@ -285,134 +275,6 @@ interface ProfileStatusItemProps {
   onDeleted: (deletedId: string) => void;
   onMutedAccount: (accId: string) => void;
   onShowToast: (msg: string) => void;
-}
-
-function ProfileWriteFreelyArticleItem({
-  article,
-  authorAvatar,
-  authorName,
-  mastodonSession,
-  onShowToast,
-}: {
-  article: WriteFreelyArticle;
-  authorAvatar: string;
-  authorName: string;
-  mastodonSession: MastodonSession | null;
-  onShowToast: (msg: string) => void;
-}) {
-  const { t } = useI18n();
-  const body = (article.body || '').trim();
-  const words = body.split(/\s+/).filter(Boolean).length;
-  const readMin = Math.max(1, Math.round(words / 180));
-  const combinedForTranslation = `${article.title ? `${article.title}\n` : ''}${body}`;
-
-  const tr = usePostTranslation({
-    text: combinedForTranslation,
-    source: 'writefreely',
-    cacheKey: `profile-wf:${article.id}`,
-  });
-
-  const translatedLines =
-    tr.showTranslated && tr.translatedText ? tr.translatedText.split('\n') : null;
-  const shownTitle = translatedLines ? translatedLines[0] : article.title || t.muralArticleTag;
-  const shownBody = translatedLines
-    ? translatedLines.slice(1).join('\n').trim() || translatedLines[0]
-    : body;
-
-  const syntheticStatus: MastodonStatus = {
-    id: `wf-${article.id}`,
-    uri: article.url || `wf:${article.id}`,
-    url: article.url || null,
-    created_at: article.created,
-    content: body,
-    visibility: 'public',
-    replies_count: 0,
-    reblogs_count: 0,
-    favourites_count: 0,
-    media_attachments: [],
-    account: {
-      id: article.authorHandle || authorName,
-      username: article.authorHandle || authorName,
-      acct: article.authorHandle || authorName,
-      display_name: authorName,
-      avatar: authorAvatar,
-      note: '',
-      url: article.url || '',
-      followers_count: 0,
-      following_count: 0,
-      statuses_count: 0,
-    },
-  };
-
-  return (
-    <article
-      ref={tr.containerRef}
-      className="bg-white dark:bg-[#151E27] rounded-2xl border border-[#CBD5E1] dark:border-[#24303C] p-4 space-y-3 shadow-2xs overflow-hidden"
-    >
-      <div className="flex items-center justify-between gap-2 min-w-0">
-        <div className="flex items-center gap-2.5 min-w-0 flex-1">
-          <Avatar avatarKey={authorAvatar} name={authorName} size={34} />
-          <div className="min-w-0 flex-1">
-            <p className="font-display font-bold text-[0.9375rem] text-slate-900 dark:text-white truncate leading-tight">
-              {authorName}
-            </p>
-            <p className="text-[0.75rem] text-slate-500 dark:text-slate-400 truncate">
-              {t.muralArticleTag} · {readMin} {t.muralMinRead} ·{' '}
-              {formatRelativeTimePtBr(article.created)}
-            </p>
-          </div>
-        </div>
-        <PostOverflowMenu
-          status={syntheticStatus}
-          source="writefreely"
-          instanceOrigin={article.instanceOrigin}
-          overrideUrl={article.url}
-          mastodonSession={mastodonSession}
-          isSyntheticArticle
-          onTranslate={combinedForTranslation ? () => void tr.translateNow() : undefined}
-          isTranslated={tr.showTranslated}
-          translating={tr.translating}
-          onShowToast={onShowToast}
-        />
-      </div>
-
-      <div className="rounded-xl bg-[#F8FAFC] dark:bg-[#10171E] border-l-4 border-[#16794a] dark:border-[#34D399] p-3.5 space-y-2">
-        <h3 className="font-display font-extrabold text-[1.0625rem] text-slate-900 dark:text-white leading-snug break-words">
-          {shownTitle}
-        </h3>
-        {shownBody && (
-          <p className="text-[0.9375rem] text-slate-700 dark:text-slate-300 leading-relaxed whitespace-pre-wrap break-words line-clamp-3">
-            {shownBody}
-          </p>
-        )}
-        <button
-          type="button"
-          onClick={() =>
-            openInAppLink({
-              url: article.url || article.instanceOrigin,
-              title: shownTitle,
-              author: authorName,
-              body: shownBody,
-              publishedAt: article.created,
-            })
-          }
-          className="inline-flex items-center gap-1.5 pt-0.5 text-[0.8125rem] font-bold text-[#16794a] dark:text-[#34D399] hover:underline"
-        >
-          <BookOpen className="w-3.5 h-3.5" />
-          <span>{t.muralReadFullArticle}</span>
-        </button>
-      </div>
-
-      <TranslatedBadge
-        showTranslated={tr.showTranslated}
-        hasTranslation={Boolean(tr.translatedText)}
-        translating={tr.translating}
-        onShowOriginal={tr.showOriginal}
-        onShowTranslation={tr.showTranslationAgain}
-        compact
-      />
-    </article>
-  );
 }
 
 function ProfileStatusItem({
@@ -735,22 +597,12 @@ export function ProfileTab({
 }: ProfileTabProps) {
   const { t, locale } = useI18n();
   const mastodon = sessions.mastodon;
-  const writefreely = sessions.writefreely;
   const profileAccountKey = mastodon
     ? `${mastodon.instanceOrigin}:${mastodon.account.id}`
-    : writefreely
-      ? `wf:${writefreely.instanceOrigin}:${writefreely.account.username}`
-      : '';
-  const multiAccountCacheKey = [
-    sessions.mastodon
-      ? `m:${sessions.mastodon.instanceOrigin}:${sessions.mastodon.account.id}`
-      : '',
-    sessions.writefreely
-      ? `wf:${sessions.writefreely.instanceOrigin}:${sessions.writefreely.account.username}`
-      : '',
-  ]
-    .filter(Boolean)
-    .join('|');
+    : '';
+  const multiAccountCacheKey = sessions.mastodon
+    ? `m:${sessions.mastodon.instanceOrigin}:${sessions.mastodon.account.id}`
+    : '';
   const [activeSubTab, setActiveSubTab] = useState<'posts' | 'saved' | 'activities'>('posts');
   const [connectionsOpen, setConnectionsOpen] = useState(!mastodon);
   const [refreshingProfile, setRefreshingProfile] = useState(false);
@@ -817,9 +669,6 @@ export function ProfileTab({
   const [mastoPosts, setMastoPosts] = useState<MastodonStatus[]>(
     () => initialOwnPostsCache?.mastoPosts || []
   );
-  const [wfArticles, setWfArticles] = useState<WriteFreelyArticle[]>(
-    () => initialOwnPostsCache?.wfArticles || []
-  );
   const [loadingPosts, setLoadingPosts] = useState(false);
   const [postsError, setPostsError] = useState<string | null>(null);
 
@@ -835,11 +684,10 @@ export function ProfileTab({
 
   const ownPostsRef = useRef({
     mastoPosts,
-    wfArticles,
   });
   useEffect(() => {
-    ownPostsRef.current = { mastoPosts, wfArticles };
-  }, [mastoPosts, wfArticles]);
+    ownPostsRef.current = { mastoPosts };
+  }, [mastoPosts]);
 
   const savedRef = useRef({ bookmarks });
   useEffect(() => {
@@ -863,7 +711,6 @@ export function ProfileTab({
     const cachedPosts = loadCachedProfileOwnPosts(profileAccountKey);
     if (cachedPosts) {
       setMastoPosts(cachedPosts.mastoPosts);
-      setWfArticles(cachedPosts.wfArticles);
     }
 
     const cachedSaved = loadCachedProfileSaved(profileAccountKey);
@@ -893,7 +740,7 @@ export function ProfileTab({
 
   // Disconnect confirmation & Signup Picker
   const [confirmDisconnect, setConfirmDisconnect] = useState<FediverseProvider | null>(null);
-  const [signupProvider, setSignupProvider] = useState<'mastodon' | 'writefreely' | null>(null);
+  const [signupProvider, setSignupProvider] = useState<'mastodon' | null>(null);
 
   // Edit Profile Modal
   const [editOpen, setEditOpen] = useState(false);
@@ -923,7 +770,7 @@ export function ProfileTab({
   const postsRequestSeqRef = useRef(0);
 
   const loadOwnPosts = useCallback(async () => {
-    if (!mastodon && !sessions.writefreely) {
+    if (!mastodon) {
       setLoadingPosts(false);
       return;
     }
@@ -931,8 +778,7 @@ export function ProfileTab({
     const ACCOUNT_TIMEOUT_MS = 4000;
 
     const existing = ownPostsRef.current;
-    const hasCachedPosts =
-      existing.mastoPosts.length > 0 || existing.wfArticles.length > 0;
+    const hasCachedPosts = existing.mastoPosts.length > 0;
 
     if (!hasCachedPosts) {
       setLoadingPosts(true);
@@ -962,60 +808,32 @@ export function ProfileTab({
 
     let mastodonFailedError: string | null = null;
     let receivedAnyPosts = hasCachedPosts;
-    let nextMasto = mastodon ? existing.mastoPosts : [];
-    let nextArticles = sessions.writefreely ? existing.wfArticles : [];
+    let nextMasto = existing.mastoPosts;
 
-    const tasks: Array<Promise<void>> = [];
-
-    if (mastodon) {
-      tasks.push(
-        guardTimeout(fetchAccountStatuses(mastodon, mastodon.account.id, 25, ACCOUNT_TIMEOUT_MS))
-          .then((list) => {
-            if (postsRequestSeqRef.current !== reqId) return;
-            nextMasto = list;
-            setMastoPosts(list);
-            if (list.length > 0) receivedAnyPosts = true;
-            setLoadingPosts(false);
-          })
-          .catch((err) => {
-            if (postsRequestSeqRef.current !== reqId) return;
-            mastodonFailedError = err instanceof Error ? err.message : t.retry;
-          })
+    try {
+      const list = await guardTimeout(
+        fetchAccountStatuses(mastodon, mastodon.account.id, 25, ACCOUNT_TIMEOUT_MS)
       );
-    } else {
-      setMastoPosts([]);
-    }
-
-    if (sessions.writefreely) {
-      const wf = sessions.writefreely;
-      tasks.push(
-        guardTimeout(fetchWriteFreelyPosts(wf, ACCOUNT_TIMEOUT_MS))
-          .then((list) => {
-            if (postsRequestSeqRef.current !== reqId) return;
-            nextArticles = list;
-            setWfArticles(list);
-            if (list.length > 0) {
-              receivedAnyPosts = true;
-              setLoadingPosts(false);
-            }
-          })
-          .catch(() => {
-            // Preserve cached WriteFreely articles on transient network error
-          })
-      );
-    } else {
-      setWfArticles([]);
+      if (postsRequestSeqRef.current === reqId) {
+        nextMasto = list;
+        setMastoPosts(list);
+        if (list.length > 0) receivedAnyPosts = true;
+        setLoadingPosts(false);
+      }
+    } catch (err) {
+      if (postsRequestSeqRef.current === reqId) {
+        mastodonFailedError = err instanceof Error ? err.message : t.retry;
+      }
     }
 
     try {
-      await Promise.allSettled(tasks);
       if (postsRequestSeqRef.current === reqId) {
         if (profileAccountKey) {
           saveCachedProfileOwnPosts(profileAccountKey, {
             mastoPosts: nextMasto,
             pixelfedPosts: [],
             myVideos: [],
-            wfArticles: nextArticles,
+            wfArticles: [],
           });
         }
         if (mastodonFailedError && !receivedAnyPosts) {
@@ -1028,48 +846,16 @@ export function ProfileTab({
         setLoadingPosts(false);
       }
     }
-  }, [mastodon, profileAccountKey, sessions.writefreely, t.retry]);
+  }, [mastodon, profileAccountKey, t.retry]);
 
   const unifiedOwnFeed = useMemo<ProfileUnifiedItem[]>(() => {
     const items: ProfileUnifiedItem[] = [];
     const seenKeys = new Set<string>();
-    const externalUrls = new Set<string>();
 
-    // 1. Articles (WriteFreely / Blog)
-    for (const art of wfArticles) {
-      const artUrl = normalizeDedupeUrl(art.url);
-      const key = `art:${art.id}`;
-      if (seenKeys.has(key) || (artUrl && seenKeys.has(artUrl))) continue;
-      seenKeys.add(key);
-      if (artUrl) {
-        seenKeys.add(artUrl);
-        externalUrls.add(artUrl);
-      }
-      items.push({
-        kind: 'article',
-        dedupeKey: key,
-        createdAtMs: new Date(art.created).getTime() || 0,
-        article: art,
-      });
-    }
-
-    // 2. Notes & Media (Mastodon) — deduplicate against Blog URLs
     for (const s of mastoPosts) {
       const display = s.reblog || s;
       const uriKey = normalizeDedupeUrl(display.uri || display.url || `m:${s.id}`);
-      const cardUrl = normalizeDedupeUrl(display.card?.url);
-      if (seenKeys.has(uriKey) || (cardUrl && externalUrls.has(cardUrl))) continue;
-      if (display.url && externalUrls.has(normalizeDedupeUrl(display.url))) continue;
-
-      const contentLower = (display.content || '').toLowerCase();
-      let duplicatesExternal = false;
-      for (const extUrl of externalUrls) {
-        if (extUrl.length > 16 && contentLower.includes(extUrl)) {
-          duplicatesExternal = true;
-          break;
-        }
-      }
-      if (duplicatesExternal) continue;
+      if (seenKeys.has(uriKey)) continue;
 
       seenKeys.add(uriKey);
       items.push({
@@ -1083,7 +869,7 @@ export function ProfileTab({
 
     items.sort((a, b) => b.createdAtMs - a.createdAtMs);
     return items;
-  }, [mastoPosts, wfArticles]);
+  }, [mastoPosts]);
 
   const loadSaved = useCallback(async () => {
     if (!mastodon) {
@@ -1527,21 +1313,19 @@ export function ProfileTab({
 
   const account: MastodonAccount = profileAccount ||
     mastodon?.account || {
-      id: writefreely?.account.username || 'guest',
-      username: writefreely?.account.username || 'conta',
-      acct: writefreely
-        ? `${writefreely.account.username}@${writefreely.account.host}`
-        : '',
-      display_name: writefreely?.account.displayName || writefreely?.account.username || t.profileTitle,
+      id: 'guest',
+      username: 'conta',
+      acct: '',
+      display_name: t.profileTitle,
       avatar: '',
       note: '',
-      url: writefreely?.account.url || '',
+      url: '',
       followers_count: 0,
       following_count: 0,
-      statuses_count: wfArticles.length,
+      statuses_count: 0,
     };
   const safeHeader = isSafeHttpUrl(account.header);
-  const connectedCount = [sessions.mastodon, sessions.writefreely].filter(Boolean).length;
+  const connectedCount = sessions.mastodon ? 1 : 0;
 
   const openEditModal = () => {
     setEditDisplayName(account.display_name || '');
@@ -1780,7 +1564,7 @@ export function ProfileTab({
           </div>
         </section>
 
-        {/* CONTAS CONECTADAS (Mastodon & WriteFreely) */}
+        {/* CONTAS CONECTADAS (Mastodon) */}
         <section className="mx-3.5 mt-3.5 bg-white dark:bg-[#151E27] rounded-2xl border border-[#CBD5E1] dark:border-[#24303C] overflow-hidden shadow-2xs">
           <button
             type="button"
@@ -1796,7 +1580,7 @@ export function ProfileTab({
                   {t.profileConnectionsTitle}
                 </p>
                 <p className="text-[0.75rem] text-slate-600 dark:text-slate-400 truncate">
-                  {connectedCount}/2 · Mastodon & WriteFreely
+                  {connectedCount}/1 · Mastodon
                 </p>
               </div>
             </div>
@@ -1909,73 +1693,6 @@ export function ProfileTab({
                   </div>
                 )}
               </div>
-
-              {/* 2. WriteFreely (Blog / Artigos) */}
-              <div className="rounded-xl bg-[#F8FAFC] dark:bg-[#10171E] border border-slate-200 dark:border-slate-800 p-3 space-y-2.5">
-                <div className="flex items-start gap-2.5">
-                  <div className="w-9 h-9 rounded-lg bg-[#1351B4] text-white flex items-center justify-center shrink-0">
-                    <FileText className="w-4 h-4" />
-                  </div>
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-center gap-1.5">
-                      <span className="font-display font-bold text-[0.9375rem] text-slate-900 dark:text-white">
-                        WriteFreely
-                      </span>
-                      <span className="text-[0.6875rem] font-semibold text-slate-500 dark:text-slate-400">
-                        · {t.loginArticlesRole}
-                      </span>
-                    </div>
-                    <p className="text-[0.75rem] text-slate-600 dark:text-slate-400 truncate">
-                      {sessions.writefreely
-                        ? `@${sessions.writefreely.account.username}@${sessions.writefreely.account.host}`
-                        : t.profileNotConnected}
-                    </p>
-                  </div>
-                </div>
-                <div className="flex items-center gap-1.5">
-                  {sessions.writefreely ? (
-                    <>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          onNavigateOverlay({ type: 'connect-account', provider: 'writefreely' })
-                        }
-                        className="flex-1 py-1.5 px-2.5 rounded-lg bg-white dark:bg-slate-800 border border-[#CBD5E1] dark:border-[#2D3B49] text-[0.75rem] font-semibold text-slate-800 dark:text-slate-200"
-                      >
-                        {t.switchAccount}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => onDisconnectProvider('writefreely')}
-                        className="py-1.5 px-2.5 rounded-lg bg-rose-50 dark:bg-rose-950/40 hover:bg-rose-100 dark:hover:bg-rose-950/60 border border-rose-200 dark:border-rose-900/60 text-rose-700 dark:text-rose-300 text-[0.75rem] font-semibold inline-flex items-center gap-1 transition-colors"
-                      >
-                        <LogOut className="w-3 h-3 shrink-0" />
-                        <span>{t.disconnect}</span>
-                      </button>
-                    </>
-                  ) : (
-                    <>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          onNavigateOverlay({ type: 'connect-account', provider: 'writefreely' })
-                        }
-                        className="flex-1 py-1.5 px-2.5 rounded-lg bg-[#1351B4] text-white text-[0.75rem] font-semibold inline-flex items-center justify-center gap-1"
-                      >
-                        <Plus className="w-3.5 h-3.5" />
-                        <span>{t.connectBtnConnect}</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setSignupProvider('writefreely')}
-                        className="py-1.5 px-2.5 rounded-lg bg-white dark:bg-slate-800 border border-[#CBD5E1] dark:border-[#2D3B49] text-[0.75rem] font-semibold text-slate-800 dark:text-slate-200"
-                      >
-                        {t.connectCreateAccount}
-                      </button>
-                    </>
-                  )}
-                </div>
-              </div>
             </div>
           )}
         </section>
@@ -2073,22 +1790,8 @@ export function ProfileTab({
                 </p>
               </div>
             ) : (
-              unifiedOwnFeed.map((item) => {
-                if (item.kind === 'article') {
-                  return (
-                    <ProfileWriteFreelyArticleItem
-                      key={item.dedupeKey}
-                      article={item.article}
-                      authorAvatar={account.avatar || ''}
-                      authorName={item.article.authorName || account.display_name}
-                      mastodonSession={sessions.mastodon}
-                      onShowToast={onShowToast}
-                    />
-                  );
-                }
-
-                return (
-                  <ProfileStatusItem
+              unifiedOwnFeed.map((item) => (
+                <ProfileStatusItem
                     key={item.dedupeKey}
                     status={item.status}
                     source="mastodon"
@@ -2136,8 +1839,7 @@ export function ProfileTab({
                     }
                     onShowToast={onShowToast}
                   />
-                );
-              })
+              ))
             )}
           </div>
         )}

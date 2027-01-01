@@ -2,55 +2,27 @@ import React, { useState } from 'react';
 import {
   ArrowLeft,
   Globe,
-  FileText,
   UserPlus,
 } from 'lucide-react';
-import {
-  FediverseProvider,
-  MastodonSession,
-  WriteFreelySession,
-} from '../types/fediverse';
+import { MastodonSession } from '../types/fediverse';
 import { FediverseConnectForm } from './FediverseConnectForm';
 import { FediverseGuideModal } from './FediverseGuideModal';
 import { useI18n } from '../i18n/I18nContext';
 
-type MuralProvider = Extract<FediverseProvider, 'mastodon' | 'writefreely'>;
-
 interface ConnectAccountModalProps {
-  provider: MuralProvider;
+  provider?: 'mastodon';
   initialInstance?: string;
   onBack: () => void;
   onSuccessMastodon?: (session: MastodonSession) => void;
-  onSuccessWriteFreely?: (session: WriteFreelySession) => void;
 }
 
 export function ConnectAccountModal({
-  provider,
   initialInstance,
   onBack,
   onSuccessMastodon,
-  onSuccessWriteFreely,
 }: ConnectAccountModalProps) {
   const { t } = useI18n();
-  const [selectedProvider, setSelectedProvider] = useState<MuralProvider>(provider);
   const [signupModalOpen, setSignupModalOpen] = useState(false);
-
-  const headerInfo =
-    selectedProvider === 'writefreely'
-      ? {
-          title: t.connectTitleWriteFreely,
-          subtitle: t.connectSubWriteFreely,
-          icon: FileText,
-          badgeClass: 'bg-[#1351B4] text-white',
-        }
-      : {
-          title: t.connectTitleMastodon,
-          subtitle: t.connectSubMastodon,
-          icon: Globe,
-          badgeClass: 'bg-[#16794a] text-white',
-        };
-
-  const Icon = headerInfo.icon;
 
   return (
     <div className="flex-1 flex flex-col min-h-0 bg-[#EEF3F8] dark:bg-[#0C1116] relative">
@@ -63,57 +35,25 @@ export function ConnectAccountModal({
         >
           <ArrowLeft className="w-5 h-5" />
         </button>
-        <div
-          className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${headerInfo.badgeClass}`}
-        >
-          <Icon className="w-4 h-4" />
+        <div className="w-9 h-9 rounded-xl flex items-center justify-center shrink-0 bg-[#16794a] text-white">
+          <Globe className="w-4 h-4" />
         </div>
         <div className="min-w-0 flex-1">
           <h1 className="font-display font-bold text-[1rem] text-slate-900 dark:text-white leading-tight truncate">
-            {headerInfo.title}
+            {t.connectTitleMastodon}
           </h1>
           <p className="text-[0.75rem] text-slate-600 dark:text-slate-400 truncate">
-            {headerInfo.subtitle}
+            {t.connectSubMastodon}
           </p>
         </div>
       </header>
 
       <div className="flex-1 overflow-y-auto p-4 space-y-4">
-        {/* Provider switch between Mastodon & WriteFreely */}
-        <div className="grid grid-cols-2 gap-2 p-1 rounded-xl bg-slate-200/75 dark:bg-[#151E27] border border-[#CBD5E1]/70 dark:border-[#24303C]">
-          <button
-            type="button"
-            onClick={() => setSelectedProvider('mastodon')}
-            className={`h-9 rounded-lg text-[0.8125rem] font-semibold flex items-center justify-center gap-1.5 transition-colors ${
-              selectedProvider === 'mastodon'
-                ? 'bg-white dark:bg-[#1E2A36] text-[#16794a] dark:text-[#34D399] shadow-2xs'
-                : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
-            }`}
-          >
-            <Globe className="w-3.5 h-3.5" />
-            <span>Mastodon</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setSelectedProvider('writefreely')}
-            className={`h-9 rounded-lg text-[0.8125rem] font-semibold flex items-center justify-center gap-1.5 transition-colors ${
-              selectedProvider === 'writefreely'
-                ? 'bg-white dark:bg-[#1E2A36] text-[#1351B4] dark:text-[#60A5FA] shadow-2xs'
-                : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
-            }`}
-          >
-            <FileText className="w-3.5 h-3.5" />
-            <span>WriteFreely</span>
-          </button>
-        </div>
-
         <div className="bg-white dark:bg-[#151E27] rounded-2xl border border-[#CBD5E1] dark:border-[#24303C] p-4 shadow-2xs">
           <FediverseConnectForm
-            key={selectedProvider}
-            provider={selectedProvider}
-            initialInstance={selectedProvider === provider ? initialInstance : undefined}
+            provider="mastodon"
+            initialInstance={initialInstance}
             onSuccessMastodon={onSuccessMastodon}
-            onSuccessWriteFreely={onSuccessWriteFreely}
           />
         </div>
 
@@ -140,7 +80,6 @@ export function ConnectAccountModal({
 
       {signupModalOpen && (
         <FediverseGuideModal
-          initialProvider={selectedProvider}
           onlySignupPicker
           onClose={() => setSignupModalOpen(false)}
         />

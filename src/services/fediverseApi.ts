@@ -3888,432 +3888,242 @@ export async function searchMastodonFediverse(
 }
 
 // =========================================================================
-// WRITEFREELY API (Articles / Blog)
+// DEEP-LINK RESOLUTION (Mastodon Profile & Post by @handle, URL, or ID)
 // =========================================================================
 
-const WRITEFREELY_CORS_PROXY_PREFIX = 'https://dora-proxy.ninorhamos.workers.dev/?url=';
-
-function buildWriteFreelyProxyUrl(targetUrl: string): string {
-  return `${WRITEFREELY_CORS_PROXY_PREFIX}${encodeURIComponent(targetUrl)}`;
-}
-
-async function writeFreelyProxyRequest(options: {
-  url: string;
-  method?: 'GET' | 'POST' | 'PUT' | 'DELETE';
-  headers?: Record<string, string>;
-  body?: Record<string, unknown> | string;
-  timeoutMs?: number;
-  signal?: AbortSignal;
-}): Promise<{
-  ok: boolean;
-  status: number;
-  data: unknown;
-  rawText: string;
-}> {
-  const {
-    url,
-    method = 'GET',
-    headers: rawHeaders,
-    body,
-    timeoutMs = 12000,
-    signal,
-  } = options;
-
-  if (signal?.aborted) {
-    throw new DOMException('Aborted', 'AbortError');
-  }
-
-  const controller = new AbortController();
-  const onAbort = () => controller.abort();
-  if (signal) {
-    if (signal.aborted) controller.abort();
-    else signal.addEventListener('abort', onAbort, { once: true });
-  }
-  const timer = window.setTimeout(() => controller.abort(), timeoutMs);
-
-  const upperMethod = method.toUpperCase() as 'GET' | 'POST' | 'PUT' | 'DELETE';
-  const headers: Record<string, string> = { ...(rawHeaders || {}) };
-
-  let fetchBody: string | undefined;
-  if (upperMethod !== 'GET' && upperMethod !== 'DELETE' && body !== undefined) {
-    if (typeof body === 'string') {
-      fetchBody = body;
-    } else {
-      fetchBody = JSON.stringify(body);
-      if (!Object.keys(headers).some((k) => k.toLowerCase() === 'content-type')) {
-        headers['Content-Type'] = 'application/json';
-      }
-    }
-  }
-
+function isPublicHttpsOrigin(rawUrl: string): URL | null {
   try {
-    const resp = await fetch(buildWriteFreelyProxyUrl(url), {
-      method: upperMethod,
-      ...(Object.keys(headers).length > 0 ? { headers } : {}),
-      ...(fetchBody !== undefined ? { body: fetchBody } : {}),
-      signal: controller.signal,
-    });
-
-    const rawText = await resp.text().catch(() => '');
-    let parsedData: unknown = null;
-    if (rawText.trim()) {
-      try {
-        parsedData = JSON.parse(rawText);
-      } catch {
-        parsedData = null;
-      }
+    const parsed = new URL(rawUrl);
+    if (parsed.protocol !== 'https:') return null;
+    const host = parsed.hostname.toLowerCase();
+    if (
+      !host ||
+      !host.includes('.') ||
+      host === 'localhost' ||
+      host.endsWith('.local') ||
+      host.endsWith('.internal') ||
+      /^\d+(\.\d+){3}$/.test(host) ||
+      host.includes(':')
+    ) {
+      return null;
     }
-
-    return {
-      ok: resp.ok,
-      status: resp.status,
-      data: parsedData,
-      rawText,
-    };
-  } finally {
-    window.clearTimeout(timer);
-    if (signal) signal.removeEventListener('abort', onAbort);
+    return parsed;
+  } catch {
+    return null;
   }
 }
 
-export async function loginWriteFreely(
-  rawInstance: string,
-  username: string,
-  password: string
-): Promise<WriteFreelySession> {
-  const instanceOrigin = normalizeInstanceOrigin(rawInstance);
-  const host = getHostFromOrigin(instanceOrigin);
-  const alias = username.trim();
-  const loginUrl = `${instanceOrigin}/api/auth/login`;
-
+async function fetchJsonPublicOrAuthed<T>(
+  url: string,
+  accessToken?: string,
+  timeoutMs = 9000
+): Promise<T | null> {
   try {
-    const res = await writeFreelyProxyRequest({
-      url: loginUrl,
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-      },
-      body: { alias, pass: password },
-      timeoutMs: 12000,
-    });
-
-    type WriteFreelyLoginResponse = {
-      data?: { access_token?: string; user?: { username?: string } };
-      error_msg?: string;
-    };
-    const parsed =
-      res.data && typeof res.data === 'object' ? (res.data as WriteFreelyLoginResponse) : null;
-
-    if (!res.ok || !parsed?.data?.access_token) {
-      throw new FediverseOAuthError(
-        parsed?.error_msg || `Usuário ou senha inválidos em ${host}.`,
-        formatHttpErrorDetail(`POST ${loginUrl}`, res.status, res.rawText, parsed),
-        res.status
-      );
-    }
-
-    const token = parsed.data.access_token;
-    const finalUsername = parsed.data.user?.username || alias;
-    let collections: WriteFreelyCollection[] = [];
-
-    try {
-      const colRes = await writeFreelyProxyRequest({
-        url: `${instanceOrigin}/api/me/collections`,
-        method: 'GET',
-        headers: {
-          Authorization: `Token ${token}`,
-        },
-        timeoutMs: 8000,
-      });
-      if (colRes.ok && colRes.data && typeof colRes.data === 'object') {
-        const colJson = colRes.data as {
-          data?: Array<{ alias: string; title?: string; url?: string }>;
-        };
-        if (Array.isArray(colJson.data)) {
-          collections = colJson.data.map((c) => ({
-            alias: c.alias,
-            title: c.title || c.alias,
-            url: c.url,
-          }));
-        }
-      }
-    } catch {
-      // Optional collections list
-    }
-
-    return {
-      instanceOrigin,
-      accessToken: token,
-      account: {
-        username: finalUsername,
-        displayName: collections[0]?.title || finalUsername,
-        host,
-        url: collections[0]?.url || `${instanceOrigin}/${finalUsername}`,
-      },
-      collections,
-      connectedAt: Date.now(),
-    };
-  } catch (directErr) {
-    if (directErr instanceof FediverseOAuthError) {
-      throw directErr;
-    }
-
-    const errMsg = directErr instanceof Error ? directErr.message : String(directErr);
-    throw new FediverseOAuthError(
-      `Não foi possível conectar à conta de artigos em ${host}.`,
-      `POST ${loginUrl} → Erro de rede/CORS: ${truncateTechText(errMsg)}`
-    );
-  }
-}
-
-export async function fetchWriteFreelyPosts(
-  session: WriteFreelySession,
-  timeoutMs = 8000
-): Promise<WriteFreelyArticle[]> {
-  const res = await writeFreelyProxyRequest({
-    url: `${session.instanceOrigin}/api/me/posts`,
-    method: 'GET',
-    headers: {
-      Authorization: `Token ${session.accessToken}`,
-    },
-    timeoutMs,
-  });
-
-  if (!res.ok) {
-    throw new FediverseApiError(
-      friendlyStatusError(res.status, session.instanceOrigin),
-      res.status,
-      res.status === 0
-    );
-  }
-
-  const data = (res.data || {}) as {
-    data?: Array<{
-      id: string;
-      slug?: string;
-      title?: string;
-      body?: string;
-      created?: string;
-      collection?: { alias?: string; url?: string };
-    }>;
-  };
-
-  const list = Array.isArray(data?.data) ? data.data : [];
-  return list.map((item) => {
-    const body = item.body || '';
-    const firstLine = body.split('\n').find((l) => l.trim()) || 'Artigo sem título';
-    const title = item.title?.trim() || firstLine.replace(/^#+\s*/, '').slice(0, 90);
-    const colAlias = item.collection?.alias || session.collections[0]?.alias;
-    const url =
-      colAlias && item.slug
-        ? `${session.instanceOrigin}/${colAlias}/${item.slug}`
-        : `${session.instanceOrigin}/${item.id}`;
-    return {
-      id: String(item.id),
-      slug: item.slug,
-      title,
-      body,
-      created: item.created || new Date().toISOString(),
-      collection: colAlias,
+    const res = await nativeCorsHttpRequest({
       url,
-      authorName: session.account.displayName || session.account.username,
-      authorHandle: `${session.account.username}@${session.account.host}`,
-      instanceOrigin: session.instanceOrigin,
-    };
-  });
+      method: 'GET',
+      headers: accessToken ? { Authorization: `Bearer ${accessToken}` } : undefined,
+      timeoutMs,
+    });
+    if (!res.ok || !res.data || typeof res.data !== 'object') return null;
+    return res.data as T;
+  } catch {
+    return null;
+  }
 }
 
 /**
- * Fetches paginated public WriteFreely articles (Read.write.as Reader API) plus the user's
- * own WriteFreely posts on page 1 when connected. Returns `rawCount` from the API payload
- * before language filtering so the page cursor always advances cleanly.
+ * Resolves a deep-linked Mastodon profile identifier from `?perfil=...`.
+ * Supports `@user@instance`, `user@instance`, full profile URL (`https://instance/@user`
+ * or `https://instance/users/user`), numeric account ID, or bare username.
  */
-export async function fetchPublicWriteFreelyArticlesPage(
-  session: WriteFreelySession | null,
-  page = 1,
-  timeoutMs = 6000,
-  signal?: AbortSignal
-): Promise<{ rawCount: number; articles: WriteFreelyArticle[] }> {
-  const safePage = Math.max(1, Math.floor(page));
-  const collected: WriteFreelyArticle[] = [];
-  let rawCount = 0;
+export async function resolveMastodonProfileDeepLink(
+  rawIdentifier: string,
+  session: MastodonSession | null
+): Promise<MastodonAccount> {
+  const clean = rawIdentifier.trim();
+  if (!clean) {
+    throw new Error('Identificador de perfil vazio.');
+  }
 
-  if (session && safePage === 1) {
-    try {
-      const own = await fetchWriteFreelyPosts(session, Math.min(timeoutMs, 4500));
-      collected.push(...own);
-    } catch {
-      // Non-blocking
+  const primaryOrigin = session?.instanceOrigin || PUBLIC_FALLBACK_ORIGIN;
+  const token = session?.accessToken;
+
+  // 1) Full profile URL: https://instance/@user or https://instance/users/user
+  if (/^https?:\/\//i.test(clean)) {
+    const parsedUrl = isPublicHttpsOrigin(clean);
+    if (!parsedUrl) {
+      throw new Error('URL de perfil inválida.');
     }
-  }
 
-  type RawWfItem = {
-    id?: string;
-    slug?: string;
-    title?: string;
-    body?: string;
-    created?: string;
-    author?: string;
-    collection?: { alias?: string; title?: string; url?: string };
-    url?: string;
-  };
-
-  const endpoints: string[] = [
-    `https://read.write.as/api/posts?page=${safePage}`,
-    `https://write.as/api/read?p=${safePage}`,
-  ];
-  if (session?.instanceOrigin && !/write\.as$/i.test(session.instanceOrigin)) {
-    endpoints.unshift(`${session.instanceOrigin.replace(/\/+$/, '')}/api/read?p=${safePage}`);
-  }
-
-  for (const endpointUrl of endpoints) {
-    if (signal?.aborted) break;
-    try {
-      const res = await writeFreelyProxyRequest({
-        url: endpointUrl,
-        method: 'GET',
-        timeoutMs,
-        signal,
-      });
-      if (!res.ok || !res.data || typeof res.data !== 'object') {
-        continue;
+    // Try resolving on user's home instance first so follow/actions work seamlessly
+    if (session) {
+      const resolved = await fetchJsonPublicOrAuthed<{ accounts?: MastodonAccount[] }>(
+        `${session.instanceOrigin}/api/v2/search?q=${encodeURIComponent(clean)}&resolve=true&type=accounts&limit=1`,
+        session.accessToken
+      );
+      if (resolved?.accounts?.[0]?.id) {
+        return resolved.accounts[0];
       }
-      const data = res.data as {
-        data?: RawWfItem[] | { posts?: RawWfItem[] };
-        posts?: RawWfItem[];
-      };
-
-      const list: RawWfItem[] = Array.isArray(data?.data)
-        ? data.data
-        : Array.isArray(data?.posts)
-          ? data.posts
-          : Array.isArray((data?.data as { posts?: RawWfItem[] } | undefined)?.posts)
-            ? ((data?.data as { posts?: RawWfItem[] }).posts as RawWfItem[])
-            : [];
-
-      if (list.length === 0) continue;
-      rawCount = Math.max(rawCount, list.length);
-
-      for (const item of list) {
-        const body = String(item.body || '').trim();
-        if (!body) continue;
-        const firstLine = body.split('\n').find((l) => l.trim()) || 'Artigo';
-        const title =
-          String(item.title || '').trim() || firstLine.replace(/^#+\s*/, '').slice(0, 96);
-        const colAlias = item.collection?.alias || '';
-        const authorName =
-          item.collection?.title || item.author || colAlias || 'Write.as';
-        const url =
-          item.url ||
-          (item.collection?.url && item.slug
-            ? `${item.collection.url.replace(/\/+$/, '')}/${item.slug}`
-            : item.id
-              ? `https://write.as/${item.id}`
-              : undefined);
-        let articleOrigin = 'https://write.as';
-        if (url) {
-          try {
-            articleOrigin = new URL(url).origin;
-          } catch {
-            // Keep default
-          }
-        }
-        const host = getHostFromOrigin(articleOrigin);
-        const handleUser = (colAlias || item.author || 'writer')
-          .toLowerCase()
-          .replace(/[^a-z0-9._-]/g, '');
-
-        collected.push({
-          id: String(item.id || `${safePage}-${collected.length}`),
-          slug: item.slug,
-          title,
-          body,
-          created: item.created || new Date().toISOString(),
-          collection: colAlias || undefined,
-          url,
-          authorName,
-          authorHandle: `${handleUser || 'writer'}@${host}`,
-          instanceOrigin: articleOrigin,
-        });
-      }
-
-      if (rawCount > 0) {
-        break;
-      }
-    } catch {
-      // Try next public WriteFreely reader endpoint without stalling other networks
     }
+
+    // Extract username from /@user or /users/user and query the target instance directly
+    const pathMatch = parsedUrl.pathname.match(/^\/(?:@|users\/)([^/]+)/i);
+    if (pathMatch?.[1]) {
+      const remoteUser = decodeURIComponent(pathMatch[1]);
+      const direct = await fetchJsonPublicOrAuthed<MastodonAccount>(
+        `${parsedUrl.origin}/api/v1/accounts/lookup?acct=${encodeURIComponent(remoteUser)}`
+      );
+      if (direct?.id) {
+        return direct;
+      }
+
+      const fullHandle = `${remoteUser}@${parsedUrl.host}`;
+      const viaFallback = await fetchJsonPublicOrAuthed<MastodonAccount>(
+        `${primaryOrigin}/api/v1/accounts/lookup?acct=${encodeURIComponent(fullHandle)}`,
+        token
+      );
+      if (viaFallback?.id) {
+        return viaFallback;
+      }
+    }
+
+    throw new Error('Não foi possível encontrar este perfil.');
   }
 
-  return { rawCount: Math.max(rawCount, collected.length), articles: collected };
+  // 2) Full Fediverse handle: @user@instance or user@instance
+  const stripped = clean.replace(/^@+/, '');
+  if (stripped.includes('@')) {
+    const [rawUser, rawHost] = stripped.split('@');
+    const user = (rawUser || '').trim();
+    const host = (rawHost || '').trim().toLowerCase();
+    const fullHandle = `${user}@${host}`;
+
+    if (session) {
+      const viaHomeLookup = await fetchJsonPublicOrAuthed<MastodonAccount>(
+        `${session.instanceOrigin}/api/v1/accounts/lookup?acct=${encodeURIComponent(fullHandle)}`,
+        session.accessToken
+      );
+      if (viaHomeLookup?.id) return viaHomeLookup;
+
+      const viaHomeSearch = await fetchJsonPublicOrAuthed<{ accounts?: MastodonAccount[] }>(
+        `${session.instanceOrigin}/api/v2/search?q=${encodeURIComponent(`@${fullHandle}`)}&resolve=true&type=accounts&limit=1`,
+        session.accessToken
+      );
+      if (viaHomeSearch?.accounts?.[0]?.id) return viaHomeSearch.accounts[0];
+    }
+
+    const remoteUrl = isPublicHttpsOrigin(`https://${host}`);
+    if (remoteUrl && user) {
+      const direct = await fetchJsonPublicOrAuthed<MastodonAccount>(
+        `${remoteUrl.origin}/api/v1/accounts/lookup?acct=${encodeURIComponent(user)}`
+      );
+      if (direct?.id) return direct;
+    }
+
+    const viaPublic = await fetchJsonPublicOrAuthed<MastodonAccount>(
+      `${PUBLIC_FALLBACK_ORIGIN}/api/v1/accounts/lookup?acct=${encodeURIComponent(fullHandle)}`
+    );
+    if (viaPublic?.id) return viaPublic;
+
+    throw new Error(`Perfil @${fullHandle} não encontrado.`);
+  }
+
+  // 3) Numeric/local account ID or bare username
+  if (/^\d+$/.test(stripped)) {
+    const byId = await fetchJsonPublicOrAuthed<MastodonAccount>(
+      `${primaryOrigin}/api/v1/accounts/${encodeURIComponent(stripped)}`,
+      token
+    );
+    if (byId?.id) return byId;
+  }
+
+  const byLookup = await fetchJsonPublicOrAuthed<MastodonAccount>(
+    `${primaryOrigin}/api/v1/accounts/lookup?acct=${encodeURIComponent(stripped)}`,
+    token
+  );
+  if (byLookup?.id) return byLookup;
+
+  const viaSearch = await searchMastodonFediverse(session, stripped, { limit: 3 }).catch(() => null);
+  if (viaSearch?.accounts?.[0]?.id) {
+    return viaSearch.accounts[0];
+  }
+
+  throw new Error('Perfil não encontrado.');
 }
 
-export async function publishWriteFreelyArticle(
-  session: WriteFreelySession,
-  payload: {
-    title: string;
-    body: string;
-    collectionAlias?: string;
-  }
-): Promise<WriteFreelyArticle> {
-  const alias = payload.collectionAlias || session.collections[0]?.alias;
-  const path = alias
-    ? `/api/collections/${encodeURIComponent(alias)}/posts`
-    : '/api/posts';
-
-  const res = await writeFreelyProxyRequest({
-    url: `${session.instanceOrigin}${path}`,
-    method: 'POST',
-    headers: {
-      Authorization: `Token ${session.accessToken}`,
-      'Content-Type': 'application/json',
-    },
-    body: {
-      title: payload.title.trim(),
-      body: payload.body.trim(),
-    },
-    timeoutMs: 15000,
-  });
-
-  if (!res.ok) {
-    const errMsg =
-      (res.data && typeof res.data === 'object'
-        ? (res.data as { error_msg?: string; error?: string }).error_msg ||
-          (res.data as { error?: string }).error
-        : undefined) || friendlyStatusError(res.status, session.instanceOrigin);
-    throw new FediverseApiError(errMsg, res.status, res.status === 0);
+/**
+ * Resolves a deep-linked Mastodon post from `?post=...`.
+ * Supports full post URLs (`https://instance/@user/123456`, `https://instance/users/user/statuses/123456`)
+ * or numeric status IDs on the connected (or public fallback) instance.
+ */
+export async function resolveMastodonPostDeepLink(
+  rawIdOrUrl: string,
+  session: MastodonSession | null
+): Promise<{ status: MastodonStatus; remoteOrigin?: string }> {
+  const clean = rawIdOrUrl.trim();
+  if (!clean) {
+    throw new Error('Identificador de publicação vazio.');
   }
 
-  const data = (res.data || {}) as {
-    data?: {
-      id: string;
-      slug?: string;
-      title?: string;
-      body?: string;
-      created?: string;
+  // 1) Full status URL
+  if (/^https?:\/\//i.test(clean)) {
+    const parsedUrl = isPublicHttpsOrigin(clean);
+    if (!parsedUrl) {
+      throw new Error('URL da publicação inválida.');
+    }
+
+    // Try resolving on user's home instance first for native interaction support
+    if (session) {
+      const resolved = await fetchJsonPublicOrAuthed<{ statuses?: MastodonStatus[] }>(
+        `${session.instanceOrigin}/api/v2/search?q=${encodeURIComponent(clean)}&resolve=true&type=statuses&limit=1`,
+        session.accessToken
+      );
+      if (resolved?.statuses?.[0]?.id) {
+        return { status: resolved.statuses[0] };
+      }
+    }
+
+    // Extract remote status ID from the last path segment and fetch directly from origin
+    const segments = parsedUrl.pathname.split('/').filter(Boolean);
+    const lastSeg = segments[segments.length - 1] || '';
+    if (lastSeg && /^[a-zA-Z0-9_-]{1,64}$/.test(lastSeg)) {
+      const directStatus = await fetchJsonPublicOrAuthed<MastodonStatus>(
+        `${parsedUrl.origin}/api/v1/statuses/${encodeURIComponent(lastSeg)}`
+      );
+      if (directStatus?.id) {
+        return { status: directStatus, remoteOrigin: parsedUrl.origin };
+      }
+    }
+
+    // Public fallback search
+    const fallbackSearch = await fetchJsonPublicOrAuthed<{ statuses?: MastodonStatus[] }>(
+      `${PUBLIC_FALLBACK_ORIGIN}/api/v2/search?q=${encodeURIComponent(clean)}&type=statuses&limit=1`
+    );
+    if (fallbackSearch?.statuses?.[0]?.id) {
+      return {
+        status: fallbackSearch.statuses[0],
+        remoteOrigin: PUBLIC_FALLBACK_ORIGIN,
+      };
+    }
+
+    throw new Error('Publicação não encontrada.');
+  }
+
+  // 2) Direct status ID
+  const targetOrigin = session?.instanceOrigin || PUBLIC_FALLBACK_ORIGIN;
+  const status = await fetchJsonPublicOrAuthed<MastodonStatus>(
+    `${targetOrigin}/api/v1/statuses/${encodeURIComponent(clean)}`,
+    session?.accessToken
+  );
+  if (status?.id) {
+    return {
+      status,
+      remoteOrigin: session ? undefined : PUBLIC_FALLBACK_ORIGIN,
     };
-  };
+  }
 
-  const created = data?.data;
-  const id = String(created?.id || `wf-${Date.now()}`);
-  const slug = created?.slug;
-  const url =
-    alias && slug
-      ? `${session.instanceOrigin}/${alias}/${slug}`
-      : `${session.instanceOrigin}/${id}`;
-
-  return {
-    id,
-    slug,
-    title: created?.title || payload.title.trim(),
-    body: created?.body || payload.body.trim(),
-    created: created?.created || new Date().toISOString(),
-    collection: alias,
-    url,
-    authorName: session.account.displayName || session.account.username,
-    authorHandle: `${session.account.username}@${session.account.host}`,
-    instanceOrigin: session.instanceOrigin,
-  };
+  throw new Error('Publicação não encontrada.');
 }
 
 // =========================================================================

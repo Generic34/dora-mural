@@ -22,8 +22,6 @@ import {
   MastodonSession,
   MastodonStatus,
   UnifiedMuralPost,
-  WriteFreelyArticle,
-  WriteFreelySession,
 } from '../types/fediverse';
 import {
   fetchAllMastodonFollowing,
@@ -31,10 +29,8 @@ import {
   fetchMastodonAccountRecentReplies,
   fetchPublicMastodonTagTimelinePage,
   fetchPublicTimeline,
-  fetchPublicWriteFreelyArticlesPage,
   fetchSingleStatus,
   fetchTrendingStatusesPublic,
-  fetchWriteFreelyPosts,
   mergeAndDeduplicateTimelines,
   toggleStatusBookmark,
   toggleStatusFavourite,
@@ -56,7 +52,6 @@ import {
   composeMuralBlocks5to1,
   getCyclePlan,
   getMastodonInitialMaxId,
-  getWriteFreelyInitialPage,
   hasSeenPost,
   markPostSeen,
   matchesStrictContentLanguage,
@@ -94,27 +89,6 @@ import { openExternalUrl } from '../utils/doraBridge';
 
 const FOLLOWING_SET_CACHE_KEY = 'dora_mural_following_cache_v7';
 const FOLLOWING_SET_CACHE_TTL_MS = 15 * 60 * 1000;
-const WRITEFREELY_SAVED_KEY = 'dora_wf_saved_articles_v1';
-
-function loadSavedWriteFreelyKeys(): Set<string> {
-  try {
-    const raw = window.localStorage.getItem(WRITEFREELY_SAVED_KEY);
-    if (!raw) return new Set();
-    const parsed = JSON.parse(raw);
-    if (!Array.isArray(parsed)) return new Set();
-    return new Set(parsed.filter((v): v is string => typeof v === 'string'));
-  } catch {
-    return new Set();
-  }
-}
-
-function saveSavedWriteFreelyKeys(keys: Set<string>): void {
-  try {
-    window.localStorage.setItem(WRITEFREELY_SAVED_KEY, JSON.stringify(Array.from(keys)));
-  } catch {
-    // Ignore storage errors
-  }
-}
 
 interface CachedFollowingPayload {
   signature: string;
@@ -126,14 +100,9 @@ interface CachedFollowingPayload {
 }
 
 function buildFollowingCacheSignature(sessions: FediverseSessions): string {
-  return [
-    sessions.mastodon
-      ? `m:${sessions.mastodon.instanceOrigin}:${sessions.mastodon.account.id}`
-      : '',
-    sessions.writefreely
-      ? `wf:${sessions.writefreely.instanceOrigin}:${sessions.writefreely.account.username}`
-      : '',
-  ].join('|');
+  return sessions.mastodon
+    ? `m:${sessions.mastodon.instanceOrigin}:${sessions.mastodon.account.id}`
+    : '';
 }
 
 function loadCachedFollowingSet(signature: string): {
@@ -273,23 +242,6 @@ function seedOwnAccountsIntoFollowingSet(set: Set<string>, sessions: FediverseSe
   if (sessions.mastodon) {
     addAccountToFollowingSet(set, sessions.mastodon.account, sessions.mastodon.instanceOrigin);
   }
-  if (sessions.writefreely) {
-    const wfHost = sessions.writefreely.account.host.toLowerCase();
-    const wfUser = sessions.writefreely.account.username.toLowerCase();
-    if (wfUser && wfHost) {
-      set.add(`acct:${wfUser}@${wfHost}`);
-      set.add(`user:${wfHost}:${wfUser}`);
-    }
-    for (const col of sessions.writefreely.collections || []) {
-      if (col.alias && wfHost) {
-        set.add(`acct:${col.alias.toLowerCase()}@${wfHost}`);
-      }
-      const colUrl = normalizeUrlKey(col.url);
-      if (colUrl) set.add(`url:${colUrl}`);
-    }
-    const wfUrl = normalizeUrlKey(sessions.writefreely.account.url);
-    if (wfUrl) set.add(`url:${wfUrl}`);
-  }
 }
 
 function matchesAccountInFollowingSet(
@@ -336,9 +288,6 @@ function isPostAllowedInFollowing(
     // to be from followed accounts or own account; never drop them if following list > 240 or timed out.
     return true;
   }
-  if (post.source === 'writefreely') {
-    return matchesAccountInFollowingSet(followingSet, post.displayStatus.account, post.instanceOrigin);
-  }
   return false;
 }
 
@@ -353,7 +302,6 @@ interface FediverseMuralScreenProps {
   onOpenAccountProfile: (account: MastodonAccount) => void;
   onOpenPostDetail?: (status: MastodonStatus, remoteOrigin?: string) => void;
   onInlineMastodonConnected?: (session: MastodonSession) => void;
-  onInlineWriteFreelyConnected?: (session: WriteFreelySession) => void;
   onSearchTag: (tag: string) => void;
   onShowToast: (msg: string) => void;
 }
@@ -476,8 +424,8 @@ function createFreshCursors(scope: MuralScope, cycle: FeedCycleNumber): TabCurso
       peertubeOriginIndex: 0,
       peertubeStart: 0,
       peertubeExhausted: true,
-      writefreelyPage: getWriteFreelyInitialPage(plan.temporalities.writefreely),
-      writefreelyExhausted: false,
+      writefreelyPage: 1,
+      writefreelyExhausted: true,
     };
   }
   return {
@@ -501,8 +449,8 @@ function createFreshCursors(scope: MuralScope, cycle: FeedCycleNumber): TabCurso
     peertubeOriginIndex: 0,
     peertubeStart: 0,
     peertubeExhausted: true,
-    writefreelyPage: getWriteFreelyInitialPage(plan.temporalities.writefreely),
-    writefreelyExhausted: false,
+    writefreelyPage: 1,
+    writefreelyExhausted: true,
   };
 }
 
@@ -1327,12 +1275,11 @@ export function FediverseMuralScreen({
   onOpenAccountProfile,
   onOpenPostDetail,
   onInlineMastodonConnected,
-  onInlineWriteFreelyConnected,
   onSearchTag,
   onShowToast,
 }: FediverseMuralScreenProps) {
   const { t } = useI18n();
-  const hasAnyFediverseAccount = Boolean(sessions.mastodon || sessions.writefreely);
+  const hasAnyFediverseAccount = Boolean(sessions.mastodon);
 
   const [activeTab, setActiveTab] = useState<MuralScope>(() =>
     hasAnyFediverseAccount ? 'following' : 'general'
@@ -1413,8 +1360,6 @@ export function FediverseMuralScreen({
     index: number;
   } | null>(null);
 
-  // WriteFreely local bookmarks
-  const wfSavedKeysRef = useRef<Set<string>>(loadSavedWriteFreelyKeys());
   const fallbackLangKeysRef = useRef<Set<string>>(new Set());
 
   const mutedUsers = useMutedUsers();
@@ -1674,23 +1619,9 @@ export function FediverseMuralScreen({
       const languageFallbackBuckets: Record<MuralNetworkKey, UnifiedMuralPost[]> =
         createEmptyBuckets();
 
-      const decoratePost = (post: UnifiedMuralPost): UnifiedMuralPost => {
-        if (post.source === 'writefreely' && wfSavedKeysRef.current.has(post.dedupeKey)) {
-          return {
-            ...post,
-            displayStatus: {
-              ...post.displayStatus,
-              bookmarked: true,
-            },
-          };
-        }
-        return post;
-      };
-
       const acceptIntoBucket = (net: MuralNetworkKey, candidates: UnifiedMuralPost[]): number => {
         let count = 0;
-        for (const rawPost of candidates) {
-          const post = decoratePost(rawPost);
+        for (const post of candidates) {
           if (isAccountMuted(muted, post.displayStatus.account, post.instanceOrigin)) continue;
           if (hasSeenPost(rt.seenKeys, post)) continue;
 
@@ -1923,66 +1854,10 @@ export function FediverseMuralScreen({
           );
         }
 
-        // WriteFreely public articles (kept light in Explorar so articles never dominate the feed)
-        if (!cursors.writefreelyExhausted && rt.pendingBuckets.writefreely.length < 2) {
-          tasks.push(
-            (async () => {
-              const { signal: srcSignal, cleanup } = createScopedTimeoutSignal(signal, 6000);
-              try {
-                const targetCount = 2;
-                let triedPage1Fallback = cursors.writefreelyPage === 1;
-
-                for (let pageAttempt = 0; pageAttempt < 1; pageAttempt += 1) {
-                  if (srcSignal.aborted || filteredBuckets.writefreely.length >= targetCount) break;
-                  try {
-                    const page = cursors.writefreelyPage;
-                    const { rawCount, articles } = await fetchPublicWriteFreelyArticlesPage(
-                      sessions.writefreely,
-                      page,
-                      5000,
-                      srcSignal
-                    );
-                    if (rawCount === 0 && articles.length === 0) {
-                      if (!triedPage1Fallback) {
-                        triedPage1Fallback = true;
-                        cursors.writefreelyPage = 1;
-                        continue;
-                      }
-                      cursors.writefreelyExhausted = true;
-                      break;
-                    }
-                    cursors.writefreelyPage = page + 1;
-                    const unified = mergeAndDeduplicateTimelines(
-                      [],
-                      [],
-                      mastoOrigin,
-                      pixelOrigin,
-                      articles,
-                      []
-                    );
-                    acceptIntoBucket('writefreely', unified.slice(0, targetCount));
-                    if (filteredBuckets.writefreely.length > targetCount) {
-                      filteredBuckets.writefreely = filteredBuckets.writefreely.slice(0, targetCount);
-                    }
-                    if (rawCount === 0) {
-                      cursors.writefreelyExhausted = true;
-                      break;
-                    }
-                  } catch {
-                    // Do not permanently exhaust WriteFreely on a single transient timeout
-                    break;
-                  }
-                }
-              } finally {
-                cleanup();
-              }
-            })()
-          );
-        }
-
+        cursors.writefreelyExhausted = true;
         await Promise.allSettled(tasks);
       } else {
-        // SEGUINDO: strictly followed accounts across all connected networks (including single-network Mastodon!),
+        // SEGUINDO: strictly followed accounts on Mastodon,
         // applying staggered cycle temporalities (Levels 1/2/3), automatic multi-page max_id backfill when short,
         // and multi-level reply context trees.
         await ensureFollowingSet(rt, signal);
@@ -1990,7 +1865,7 @@ export function FediverseMuralScreen({
 
         const depthSig = buildFollowingCacheSignature(sessions);
         const tasks: Promise<void>[] = [];
-        const isSingleNetworkFollowing = Boolean(sessions.mastodon) && !sessions.writefreely;
+        const isSingleNetworkFollowing = Boolean(sessions.mastodon);
 
         // 1) Mastodon Home timeline + rotating sample of followed accounts' replies on third-party posts
         if (sessions.mastodon && !cursors.mastodonExhausted) {
@@ -2161,42 +2036,7 @@ export function FediverseMuralScreen({
 
         cursors.pixelfedExhausted = true;
         cursors.peertubeExhausted = true;
-
-        // 2) WriteFreely own articles (staggered slice by temporality level)
-        if (sessions.writefreely && !cursors.writefreelyExhausted) {
-          const wfs = sessions.writefreely;
-          tasks.push(
-            (async () => {
-              try {
-                cursors.writefreelyExhausted = true;
-                const own = await fetchWriteFreelyPosts(wfs, 4500);
-                const ordered =
-                  plan.temporalities.writefreely === 1
-                    ? own
-                    : plan.temporalities.writefreely === 2 && own.length > 2
-                      ? [...own.slice(2), ...own.slice(0, 2)]
-                      : plan.temporalities.writefreely === 3 && own.length > 4
-                        ? [...own.slice(4), ...own.slice(0, 4)]
-                        : own;
-                const unified = mergeAndDeduplicateTimelines(
-                  [],
-                  [],
-                  mastoOrigin,
-                  pixelOrigin,
-                  ordered,
-                  []
-                ).filter((post) =>
-                  isPostAllowedInFollowing(post, rt.followingSet, rt.followingLoaded)
-                );
-                acceptIntoBucket('writefreely', unified);
-              } catch {
-                // Non-blocking
-              }
-            })()
-          );
-        } else {
-          cursors.writefreelyExhausted = true;
-        }
+        cursors.writefreelyExhausted = true;
 
         await Promise.allSettled(tasks);
 
@@ -2222,17 +2062,12 @@ export function FediverseMuralScreen({
       // (tagging `isLangFallback: true` so localStorage cache restoration preserves them cleanly).
       if (langFilter !== 'all') {
         const minTargets: Record<MuralNetworkKey, number> = {
-          mastodon:
-            tab === 'following' && !sessions.writefreely
-              ? 15
-              : tab === 'general'
-                ? 6
-                : 4,
+          mastodon: tab === 'following' ? 15 : 6,
           pixelfed: 0,
-          writefreely: tab === 'general' ? 1 : 2,
+          writefreely: 0,
           peertube: 0,
         };
-        for (const net of ['mastodon', 'writefreely'] as MuralNetworkKey[]) {
+        for (const net of ['mastodon'] as MuralNetworkKey[]) {
           const have = filteredBuckets[net].length + rt.pendingBuckets[net].length;
           const needed = Math.max(0, minTargets[net] - have);
           if (needed === 0 || languageFallbackBuckets[net].length === 0) continue;
@@ -2630,15 +2465,6 @@ export function FediverseMuralScreen({
       });
       return false;
     }
-    if (source === 'writefreely') {
-      if (sessions.writefreely) return true;
-      setAuthPrompt({
-        title: 'Conectar WriteFreely',
-        message: 'Conecte sua conta do WriteFreely para salvar e interagir com este artigo.',
-        provider: 'writefreely',
-      });
-      return false;
-    }
     return false;
   };
 
@@ -2805,24 +2631,6 @@ export function FediverseMuralScreen({
 
   const handleToggleBookmark = async (post: UnifiedMuralPost) => {
     if (!requireNetworkSession(post.source)) return;
-
-    if (post.source === 'writefreely') {
-      const currentlySaved = Boolean(post.displayStatus.bookmarked);
-      const nextSaved = !currentlySaved;
-      if (nextSaved) wfSavedKeysRef.current.add(post.dedupeKey);
-      else wfSavedKeysRef.current.delete(post.dedupeKey);
-      saveSavedWriteFreelyKeys(wfSavedKeysRef.current);
-      updateTabItems(activeTab, (prev) =>
-        prev.map((p) =>
-          p.dedupeKey === post.dedupeKey
-            ? { ...p, displayStatus: { ...p.displayStatus, bookmarked: nextSaved } }
-            : p
-        )
-      );
-      onShowToast(nextSaved ? `${t.saved} ✓` : `${t.save} ✕`);
-      return;
-    }
-
     if (post.source !== 'mastodon') return;
 
     const currentlySaved = Boolean(post.displayStatus.bookmarked);
@@ -2930,18 +2738,10 @@ export function FediverseMuralScreen({
     }
   };
 
-  const handleArticlePublished = (article: WriteFreelyArticle) => {
-    const mastoOrigin = sessions.mastodon?.instanceOrigin || 'https://mastodon.social';
-    const unified = mergeAndDeduplicateTimelines([], [], mastoOrigin, undefined, [article]);
-    handlePublishedPrepend(unified);
-  };
-
   const loggedInAvatarKey = sessions.mastodon?.account.avatar || '';
   const loggedInDisplayName =
     sessions.mastodon?.account.display_name ||
     sessions.mastodon?.account.username ||
-    sessions.writefreely?.account.displayName ||
-    sessions.writefreely?.account.username ||
     'Perfil';
 
   // Independent Pull-to-Refresh for the active tab (advances feedCycle, clears ONLY active tab)
@@ -3311,7 +3111,7 @@ export function FediverseMuralScreen({
         </div>
       </div>
 
-      {/* FULL-SCREEN PUBLICATION COMPOSER (Nota Mastodon & Artigo WriteFreely) */}
+      {/* FULL-SCREEN PUBLICATION COMPOSER (Mastodon) */}
       <MuralPublishModal
         open={publishOpen}
         initialTab={publishInitialTab}
@@ -3324,11 +3124,7 @@ export function FediverseMuralScreen({
         onInlineMastodonConnected={(session) => {
           onInlineMastodonConnected?.(session);
         }}
-        onInlineWriteFreelyConnected={(session) => {
-          onInlineWriteFreelyConnected?.(session);
-        }}
         onNotePublished={handleNotePublished}
-        onArticlePublished={handleArticlePublished}
         onShowToast={onShowToast}
       />
 
