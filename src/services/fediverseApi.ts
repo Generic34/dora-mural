@@ -32,11 +32,7 @@ import {
   normalizeInstanceOrigin,
   updateStoredPeerTubeTokens,
 } from './fediverseStorage';
-import {
-  getCorsProxyBaseUrl,
-  nativeCorsHttpRequest,
-  nativeCorsUploadMedia,
-} from './nativeCorsHttp';
+import { nativeCorsHttpRequest, nativeCorsUploadMedia } from './nativeCorsHttp';
 
 const PUBLIC_FALLBACK_ORIGIN = 'https://mastodon.social';
 
@@ -3895,6 +3891,91 @@ export async function searchMastodonFediverse(
 // WRITEFREELY API (Articles / Blog)
 // =========================================================================
 
+const WRITEFREELY_CORS_PROXY_PREFIX = 'https://dora-proxy.ninorhamos.workers.dev/?url=';
+
+function buildWriteFreelyProxyUrl(targetUrl: string): string {
+  return `${WRITEFREELY_CORS_PROXY_PREFIX}${encodeURIComponent(targetUrl)}`;
+}
+
+async function writeFreelyProxyRequest(options: {
+  url: string;
+  method?: 'GET' | 'POST' | 'PUT' | 'DELETE';
+  headers?: Record<string, string>;
+  body?: Record<string, unknown> | string;
+  timeoutMs?: number;
+  signal?: AbortSignal;
+}): Promise<{
+  ok: boolean;
+  status: number;
+  data: unknown;
+  rawText: string;
+}> {
+  const {
+    url,
+    method = 'GET',
+    headers: rawHeaders,
+    body,
+    timeoutMs = 12000,
+    signal,
+  } = options;
+
+  if (signal?.aborted) {
+    throw new DOMException('Aborted', 'AbortError');
+  }
+
+  const controller = new AbortController();
+  const onAbort = () => controller.abort();
+  if (signal) {
+    if (signal.aborted) controller.abort();
+    else signal.addEventListener('abort', onAbort, { once: true });
+  }
+  const timer = window.setTimeout(() => controller.abort(), timeoutMs);
+
+  const upperMethod = method.toUpperCase() as 'GET' | 'POST' | 'PUT' | 'DELETE';
+  const headers: Record<string, string> = { ...(rawHeaders || {}) };
+
+  let fetchBody: string | undefined;
+  if (upperMethod !== 'GET' && upperMethod !== 'DELETE' && body !== undefined) {
+    if (typeof body === 'string') {
+      fetchBody = body;
+    } else {
+      fetchBody = JSON.stringify(body);
+      if (!Object.keys(headers).some((k) => k.toLowerCase() === 'content-type')) {
+        headers['Content-Type'] = 'application/json';
+      }
+    }
+  }
+
+  try {
+    const resp = await fetch(buildWriteFreelyProxyUrl(url), {
+      method: upperMethod,
+      ...(Object.keys(headers).length > 0 ? { headers } : {}),
+      ...(fetchBody !== undefined ? { body: fetchBody } : {}),
+      signal: controller.signal,
+    });
+
+    const rawText = await resp.text().catch(() => '');
+    let parsedData: unknown = null;
+    if (rawText.trim()) {
+      try {
+        parsedData = JSON.parse(rawText);
+      } catch {
+        parsedData = null;
+      }
+    }
+
+    return {
+      ok: resp.ok,
+      status: resp.status,
+      data: parsedData,
+      rawText,
+    };
+  } finally {
+    window.clearTimeout(timer);
+    if (signal) signal.removeEventListener('abort', onAbort);
+  }
+}
+
 export async function loginWriteFreely(
   rawInstance: string,
   username: string,
@@ -3904,79 +3985,9 @@ export async function loginWriteFreely(
   const host = getHostFromOrigin(instanceOrigin);
   const alias = username.trim();
   const loginUrl = `${instanceOrigin}/api/auth/login`;
-  const proxyBase = getCorsProxyBaseUrl();
 
-  // 1. Primary path: dedicated CORS-free server/worker WriteFreely login proxy
-  if (typeof window !== 'undefined' && /^https?:$/.test(window.location.protocol)) {
-    try {
-      const proxyResp = await fetch(`${proxyBase}/api/fediverse/writefreely/login`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          instance: instanceOrigin,
-          username: alias,
-          password,
-        }),
-      });
-      const contentType = (proxyResp.headers.get('content-type') || '').toLowerCase();
-      if (contentType.includes('application/json')) {
-        const payload = (await proxyResp.json().catch(() => null)) as {
-          instanceOrigin?: string;
-          accessToken?: string;
-          account?: {
-            username: string;
-            displayName: string;
-            host: string;
-            url?: string;
-          };
-          collections?: WriteFreelyCollection[];
-          error?: string;
-        } | null;
-
-        if (proxyResp.ok && payload?.accessToken && payload?.account) {
-          const resolvedOrigin = payload.instanceOrigin || instanceOrigin;
-          const resolvedUsername = payload.account.username || alias;
-          return {
-            instanceOrigin: resolvedOrigin,
-            accessToken: payload.accessToken,
-            account: {
-              username: resolvedUsername,
-              displayName: payload.account.displayName || resolvedUsername,
-              host: payload.account.host || host,
-              url: payload.account.url || `${resolvedOrigin}/${resolvedUsername}`,
-            },
-            collections: Array.isArray(payload.collections) ? payload.collections : [],
-            connectedAt: Date.now(),
-          };
-        }
-
-        if (
-          payload?.error &&
-          (proxyResp.status === 400 || proxyResp.status === 401 || proxyResp.status === 403)
-        ) {
-          throw new FediverseOAuthError(
-            payload.error,
-            formatHttpErrorDetail(
-              `POST /api/fediverse/writefreely/login (${host})`,
-              proxyResp.status,
-              payload.error,
-              payload
-            ),
-            proxyResp.status
-          );
-        }
-      }
-    } catch (proxyErr) {
-      if (proxyErr instanceof FediverseOAuthError) {
-        throw proxyErr;
-      }
-      // Proxy route unavailable -> fall through to /api/fediverse/proxy / direct fallback below
-    }
-  }
-
-  // 2. Fallback path: route through /api/fediverse/proxy -> /api/oauth-proxy -> direct fetch
   try {
-    const res = await nativeCorsHttpRequest({
+    const res = await writeFreelyProxyRequest({
       url: loginUrl,
       method: 'POST',
       headers: {
@@ -3984,7 +3995,6 @@ export async function loginWriteFreely(
       },
       body: { alias, pass: password },
       timeoutMs: 12000,
-      preferProxy: true,
     });
 
     type WriteFreelyLoginResponse = {
@@ -4007,14 +4017,13 @@ export async function loginWriteFreely(
     let collections: WriteFreelyCollection[] = [];
 
     try {
-      const colRes = await nativeCorsHttpRequest({
+      const colRes = await writeFreelyProxyRequest({
         url: `${instanceOrigin}/api/me/collections`,
         method: 'GET',
         headers: {
           Authorization: `Token ${token}`,
         },
         timeoutMs: 8000,
-        preferProxy: true,
       });
       if (colRes.ok && colRes.data && typeof colRes.data === 'object') {
         const colJson = colRes.data as {
@@ -4061,14 +4070,13 @@ export async function fetchWriteFreelyPosts(
   session: WriteFreelySession,
   timeoutMs = 8000
 ): Promise<WriteFreelyArticle[]> {
-  const res = await nativeCorsHttpRequest({
+  const res = await writeFreelyProxyRequest({
     url: `${session.instanceOrigin}/api/me/posts`,
     method: 'GET',
     headers: {
       Authorization: `Token ${session.accessToken}`,
     },
     timeoutMs,
-    preferProxy: true,
   });
 
   if (!res.ok) {
@@ -4161,12 +4169,11 @@ export async function fetchPublicWriteFreelyArticlesPage(
   for (const endpointUrl of endpoints) {
     if (signal?.aborted) break;
     try {
-      const res = await nativeCorsHttpRequest({
+      const res = await writeFreelyProxyRequest({
         url: endpointUrl,
         method: 'GET',
         timeoutMs,
         signal,
-        preferProxy: true,
       });
       if (!res.ok || !res.data || typeof res.data !== 'object') {
         continue;
@@ -4254,7 +4261,7 @@ export async function publishWriteFreelyArticle(
     ? `/api/collections/${encodeURIComponent(alias)}/posts`
     : '/api/posts';
 
-  const res = await nativeCorsHttpRequest({
+  const res = await writeFreelyProxyRequest({
     url: `${session.instanceOrigin}${path}`,
     method: 'POST',
     headers: {
@@ -4266,7 +4273,6 @@ export async function publishWriteFreelyArticle(
       body: payload.body.trim(),
     },
     timeoutMs: 15000,
-    preferProxy: true,
   });
 
   if (!res.ok) {
