@@ -41,36 +41,20 @@
     </style>
 
 
-
-    <script>
+<link rel="stylesheet" href="https://generic34.github.io/dora-config/tema.css" />
+<script>
   (function () {
-    const tema = new URLSearchParams(window.location.search).get('tema');
-    if (tema !== 'light' && tema !== 'dark') return;
-    const isDark = tema === 'dark';
-    document.documentElement.classList.toggle('dark', isDark);
-
-    const origMatchMedia = window.matchMedia;
-    if (origMatchMedia) {
-      window.matchMedia = function (query) {
-        if (typeof query === 'string' && query.includes('prefers-color-scheme')) {
-          const matches = query.includes('dark') ? isDark : !isDark;
-          return {
-            matches,
-            media: query,
-            onchange: null,
-            addListener: function () {},
-            removeListener: function () {},
-            addEventListener: function () {},
-            removeEventListener: function () {},
-            dispatchEvent: function () { return false; }
-          };
-        }
-        return origMatchMedia.call(window, query);
-      };
+    function aplicarTema(t) {
+      if (t === 'dark') document.documentElement.classList.add('dark');
+      if (t === 'light') document.documentElement.classList.remove('dark');
     }
+
+    const tema = new URLSearchParams(window.location.search).get('tema');
+    aplicarTema(tema);
+    window.addEventListener('DOMContentLoaded', () => aplicarTema(tema));
+    window.addEventListener('load', () => setTimeout(() => aplicarTema(tema), 150));
   })();
 </script>
-
 
     
   
