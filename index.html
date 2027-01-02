@@ -43,19 +43,24 @@
   <script>
   (function () {
     const tema = new URLSearchParams(window.location.search).get('tema');
-    const aplicar = (t) => {
-      if (t === 'light') document.documentElement.classList.remove('dark');
-      if (t === 'dark') document.documentElement.classList.add('dark');
+    if (!tema) return;
+
+    const aplicar = () => {
+      if (tema === 'light') {
+        document.documentElement.classList.remove('dark');
+        document.body?.classList.remove('dark');
+        document.querySelectorAll('.dark').forEach((el) => el.classList.remove('dark'));
+      } else if (tema === 'dark') {
+        document.documentElement.classList.add('dark');
+      }
     };
-    if (tema) {
-      aplicar(tema);
-      // Impede que o script do mini-app recoloque .dark depois de carregar
-      new MutationObserver(() => {
-        if (tema === 'light' && document.documentElement.classList.contains('dark')) {
-          document.documentElement.classList.remove('dark');
-        }
-      }).observe(document.documentElement, { attributes: true, attributeFilter: ['class'] });
-    }
+
+    aplicar();
+    new MutationObserver(aplicar).observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ['class'],
+      subtree: true,
+    });
   })();
 </script>
   
