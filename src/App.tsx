@@ -98,7 +98,12 @@ function removeUrlParamsPreservingBridge(keysToRemove: string[]): void {
 export default function App() {
   const appMode = useMemo(() => isAppMode(), []);
   const [sessions, setSessions] = useState<FediverseSessions>(() => loadFediverseSessions());
-  const [theme] = useState<ThemePreference>(() => loadThemePreference());
+  const [theme] = useState<ThemePreference>(() => {
+  const param = new URLSearchParams(window.location.search).get('tema')?.toLowerCase();
+  if (param === 'dark' || param === 'escuro') return 'dark';
+  if (param === 'light' || param === 'claro') return 'light';
+  return loadThemePreference();
+});
   const [overlayStack, setOverlayStack] = useState<MuralOverlayRoute[]>([]);
   const [hasUnreadNotifications, setHasUnreadNotifications] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
