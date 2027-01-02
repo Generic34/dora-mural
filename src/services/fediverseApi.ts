@@ -681,6 +681,19 @@ export function isCapacitorNativePlatform(): boolean {
   }
 }
 
+const INITIAL_NATIVE_APK_IFRAME =
+  typeof window !== 'undefined' &&
+  window.parent !== window &&
+  new URLSearchParams(window.location.search).get('nativo') === '1';
+
+export function isNativeApkIframe(): boolean {
+  if (typeof window === 'undefined' || window.parent === window) return false;
+  return (
+    INITIAL_NATIVE_APK_IFRAME ||
+    new URLSearchParams(window.location.search).get('nativo') === '1'
+  );
+}
+
 export async function openCapacitorOAuthBrowser(url: string): Promise<void> {
   let parsed: URL;
   try {
@@ -696,6 +709,12 @@ export async function openCapacitorOAuthBrowser(url: string): Promise<void> {
   }
 
   const safeUrl = parsed.toString();
+
+  if (isNativeApkIframe()) {
+    window.parent.postMessage({ type: 'OPEN_OAUTH', authUrl: safeUrl }, '*');
+    return;
+  }
+  
   const browserOpen = getCapacitorGlobal()?.Plugins?.Browser?.open;
   if (typeof browserOpen === 'function') {
     try {
@@ -723,7 +742,7 @@ export async function closeCapacitorOAuthBrowser(): Promise<void> {
  */
 export function getExactOriginRedirectUri(): string {
   if (typeof window === 'undefined') return '';
-  if (isCapacitorNativePlatform()) {
+  if (isCapacitorNativePlatform() || isNativeApkIframe()) {
     return CAPACITOR_OAUTH_REDIRECT_URI;
   }
   const { protocol, origin, pathname } = window.location;
