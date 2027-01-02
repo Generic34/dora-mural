@@ -12,6 +12,9 @@ import { MastodonSession } from '../types/fediverse';
 import {
   completeDirectFediverseOAuthCallback,
   FediverseOAuthError,
+  isCapacitorNativePlatform,
+  isNativeApkIframe,
+  openCapacitorOAuthBrowser,
   startDirectFediverseOAuth,
 } from '../services/fediverseApi';
 import {
@@ -258,6 +261,13 @@ export function FediverseConnectForm({
     try {
       const parsed = parseFediverseIdentifier(identifier);
 
+      // APK nativo (Capacitor): abre no navegador externo e volta via dorasocial://oauth
+      if (isNativeApkIframe() || isCapacitorNativePlatform()) {
+        const { url } = await startDirectFediverseOAuth('mastodon', parsed.instanceOrigin);
+        await openCapacitorOAuthBrowser(url);
+        return;
+      }
+
       // Mastodon OAuth2 (dynamic redirect_uri = window.location.origin + window.location.pathname)
       const appMode = isAppMode();
 
@@ -268,7 +278,7 @@ export function FediverseConnectForm({
         return;
       }
 
-      // Embedded in iframe / modo=app:
+      // Embedded in iframe / modo=app (web):
       // Pre-open a blank popup synchronously inside the user gesture to minimize popup blocking,
       // then navigate it to the OAuth authorize URL once registered.
       callbackInFlightRef.current = false;
