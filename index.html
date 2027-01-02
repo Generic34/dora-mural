@@ -39,23 +39,6 @@
         margin: 0;
       }
     </style>
-
-
-<link rel="stylesheet" href="https://generic34.github.io/dora-config/tema.css" />
-<script>
-  (function () {
-    function aplicarTema(t) {
-      if (t === 'dark') document.documentElement.classList.add('dark');
-      if (t === 'light') document.documentElement.classList.remove('dark');
-    }
-
-    const tema = new URLSearchParams(window.location.search).get('tema');
-    aplicarTema(tema);
-    window.addEventListener('DOMContentLoaded', () => aplicarTema(tema));
-    window.addEventListener('load', () => setTimeout(() => aplicarTema(tema), 150));
-  })();
-</script>
-
     
   
   </head>
