@@ -40,30 +40,6 @@
       }
     </style>
 
-  <script>
-  (function () {
-    const tema = new URLSearchParams(window.location.search).get('tema');
-    if (!tema) return;
-
-    const aplicar = () => {
-      if (tema === 'light') {
-        document.documentElement.classList.remove('dark');
-        document.body?.classList.remove('dark');
-        document.querySelectorAll('.dark').forEach((el) => el.classList.remove('dark'));
-      } else if (tema === 'dark') {
-        document.documentElement.classList.add('dark');
-      }
-    };
-
-    aplicar();
-    new MutationObserver(aplicar).observe(document.documentElement, {
-      attributes: true,
-      attributeFilter: ['class'],
-      subtree: true,
-    });
-  })();
-</script>
-  
   
   </head>
   <body class="bg-[#16794A] text-[#111827] selection:bg-[#16794a]/20 selection:text-[#115E39]">
