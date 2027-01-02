@@ -99,17 +99,17 @@ export default function App() {
   const appMode = useMemo(() => isAppMode(), []);
   const [sessions, setSessions] = useState<FediverseSessions>(() => loadFediverseSessions());
   const [theme] = useState<ThemePreference>(() => {
-  const param = new URLSearchParams(window.location.search).get('tema')?.toLowerCase();
-  if (param === 'dark' || param === 'escuro') return 'dark';
-  if (param === 'light' || param === 'claro') return 'light';
-  return loadThemePreference();
-});
+    const param = new URLSearchParams(window.location.search).get('tema')?.toLowerCase();
+    if (param === 'dark' || param === 'escuro') return 'dark';
+    if (param === 'light' || param === 'claro') return 'light';
+    return loadThemePreference();
+  });
   const [overlayStack, setOverlayStack] = useState<MuralOverlayRoute[]>([]);
   const [hasUnreadNotifications, setHasUnreadNotifications] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
   const [deepLinkLoading, setDeepLinkLoading] = useState<string | null>(null);
 
-  // OAuth callback processing (both standalone desktop redirect & modo=app popup)
+  // OAuth callback processing (both standalone desktop redirect, modo=app popup & native APK)
   const [completingOAuth, setCompletingOAuth] = useState(false);
   const [oauthError, setOauthError] = useState<{ message: string; detail?: string } | null>(null);
   const [popupOAuthStatus, setPopupOAuthStatus] = useState<
@@ -361,10 +361,6 @@ export default function App() {
   );
 
   // Handle OAuth callback (?code=...&state=... or ?error=...)
-  // - Popup (window.opener exists): NEVER touch localStorage or exchange token in the popup
-  //   (iframe localStorage is partitioned). Relay { type: 'DORA_OAUTH_CALLBACK', code, state, error }
-  //   to window.opener and close the popup immediately.
-  // - Desktop (!window.opener): keep normal direct redirect OAuth token exchange.
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     const code = params.get('code');
@@ -427,13 +423,13 @@ export default function App() {
     }
   }, [exchangeMastodonOAuthCode]);
 
-  // Listen in the main window (iframe) for DORA_OAUTH_CALLBACK from the OAuth popup
+  // Listen in the main window (iframe) for OAUTH_CALLBACK (native APK) and DORA_OAUTH_CALLBACK (web popup)
   useEffect(() => {
     const onMessage = (event: MessageEvent) => {
-      if (event.origin !== window.location.origin) return;
       const data = event.data as
         | {
             type?: string;
+            url?: string;
             code?: string | null;
             state?: string | null;
             session?: MastodonSession;
@@ -441,6 +437,40 @@ export default function App() {
           }
         | null;
       if (!data || typeof data !== 'object') return;
+
+      // Retorno OAuth nativo do APK (MiniAppHost envia { type: 'OAUTH_CALLBACK', url: 'dorasocial://oauth?...' })
+      if (
+        event.source === window.parent &&
+        data.type === 'OAUTH_CALLBACK' &&
+        typeof data.url === 'string'
+      ) {
+        try {
+          const parsed = new URL(data.url);
+          const cbError = parsed.searchParams.get('error');
+          const cbErrorDesc = parsed.searchParams.get('error_description');
+          const cbCode = parsed.searchParams.get('code');
+          const cbState = parsed.searchParams.get('state');
+
+          if (cbError) {
+            const friendly = cbErrorDesc || `Autorização cancelada (${cbError}).`;
+            clearPendingDirectOAuth();
+            setOauthError({ message: friendly });
+            window.dispatchEvent(
+              new CustomEvent(OAUTH_POPUP_ERROR_TYPE, { detail: { message: friendly } })
+            );
+            return;
+          }
+
+          if (cbCode && cbCode.trim()) {
+            void exchangeMastodonOAuthCode(cbCode.trim(), cbState);
+          }
+        } catch {
+          // Ignore malformed callback URL
+        }
+        return;
+      }
+
+      if (event.origin !== window.location.origin) return;
 
       if (data.type === OAUTH_POPUP_CALLBACK_TYPE) {
         if (data.error) {
